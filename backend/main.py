@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from auth import (authenticate_user, create_access_token,
                   get_current_user, get_password_hash)
-from config import ACCESS_TOKEN_EXPIRE_MINUTES
+from config import ACCESS_TOKEN_EXPIRE_MINUTES, OFFLINE_AFTER_SECONDS
 from database import get_db, init_db
 from models import ChangePassword, SensorData, Thresholds, Token, UserLogin
 from serial_reader import start_serial_reader
@@ -32,6 +32,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _with_freshness(row: dict) -> dict:
+    """根据 last_seen 判断数据是否仍然在线。"""
+    last_seen = row.get("last_seen") or row.get("timestamp")
+    try:
+        last_seen_dt = datetime.strptime(last_seen, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return row
+
+    age = (datetime.now() - last_seen_dt).total_seconds()
+    if age > OFFLINE_AFTER_SECONDS:
+        row = dict(row)
+        row["connected"] = False
+        row["device_status"] = "offline"
+    return row
 
 
 @app.on_event("startup")
@@ -81,7 +97,7 @@ def get_device_status(_: dict = Depends(get_current_user)):
     conn.close()
     if not row:
         return {"connected": False, "device_status": "offline", "last_seen": None}
-    return dict(row)
+    return _with_freshness(dict(row))
 
 
 @app.get("/api/latest")
@@ -94,7 +110,7 @@ def get_latest(_: dict = Depends(get_current_user)):
     conn.close()
     if not row:
         raise HTTPException(status_code=404, detail="暂无数据")
-    return dict(row)
+    return _with_freshness(dict(row))
 
 
 @app.get("/api/history")

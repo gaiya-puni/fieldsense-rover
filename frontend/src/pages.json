@@ -15,7 +15,9 @@
       "path": "pages/index/index",
       "style": {
         "navigationBarTitleText": "首页",
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
       }
     },
     {
@@ -29,7 +31,10 @@
       "path": "pages/records/records",
       "style": {
         "navigationBarTitleText": "记录",
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "onReachBottomDistance": 80,
+        "backgroundTextStyle": "dark"
       }
     },
     {
@@ -42,20 +47,26 @@
     {
       "path": "pages/mine/change-password",
       "style": {
-        "navigationBarTitleText": "修改密码"
+        "navigationBarTitleText": "修改密码",
+        "navigationBarBackgroundColor": "#1F6B4A",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#F3F1EA"
       }
     },
     {
       "path": "pages/mine/threshold",
       "style": {
-        "navigationBarTitleText": "阈值设置"
+        "navigationBarTitleText": "阈值设置",
+        "navigationBarBackgroundColor": "#1F6B4A",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#F3F1EA"
       }
     }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "white",
-    "navigationBarBackgroundColor": "#2E7D32",
-    "backgroundColor": "#F0F4F0",
+    "navigationBarBackgroundColor": "#1F6B4A",
+    "backgroundColor": "#F3F1EA",
     "backgroundTextStyle": "light"
   }
 }
