@@ -1,6 +1,20 @@
 import { BASE_URL, TIMEOUT, USE_MOCK } from './config'
 import { storage } from './storage'
 
+// App 端没有 URLSearchParams，自己拼查询串。
+function buildQuery(params) {
+  const parts = Object.keys(params)
+    .filter(k => params[k] != null && params[k] !== '')
+    .map(k => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`)
+  return parts.length ? `?${parts.join('&')}` : ''
+}
+
+function requestError(message, status = 0) {
+  const err = new Error(message)
+  err.status = status
+  return err
+}
+
 function request(method, path, data = {}, isForm = false) {
   return new Promise((resolve, reject) => {
     const token = storage.getToken()
@@ -18,17 +32,18 @@ function request(method, path, data = {}, isForm = false) {
       success(res) {
         if (res.statusCode === 200 || res.statusCode === 201) {
           resolve(res.data)
-        } else if (res.statusCode === 401) {
+        } else if (res.statusCode === 401 && path !== '/api/login') {
           storage.clearAll()
           uni.reLaunch({ url: '/pages/login/login' })
-          reject(new Error('登录已过期'))
+          reject(requestError('登录已过期', 401))
         } else {
-          const msg = res.data?.detail || `请求失败 (${res.statusCode})`
-          reject(new Error(msg))
+          const detail = res.data?.detail
+          const msg = typeof detail === 'string' ? detail : `请求失败 (${res.statusCode})`
+          reject(requestError(msg, res.statusCode))
         }
       },
-      fail(err) {
-        reject(new Error(err.errMsg || '网络错误'))
+      fail() {
+        reject(requestError('无法连接小车，请检查网络'))
       },
     })
   })
@@ -53,28 +68,14 @@ const realApi = {
     return request('GET', `/api/trend?metric=${metric}&hours=${hours}`)
   },
   getHistory(params = {}) {
-    const q = new URLSearchParams()
-    if (params.start)     q.set('start', params.start)
-    if (params.end)       q.set('end',   params.end)
-    if (params.page)      q.set('page',  params.page)
-    if (params.page_size) q.set('page_size', params.page_size)
-    return request('GET', `/api/history?${q.toString()}`)
+    const { start, end, page, page_size } = params
+    return request('GET', '/api/history' + buildQuery({ start, end, page, page_size }))
   },
   getStats(start, end) {
-    let url = '/api/stats'
-    const q = new URLSearchParams()
-    if (start) q.set('start', start)
-    if (end)   q.set('end',   end)
-    if ([...q].length) url += '?' + q.toString()
-    return request('GET', url)
+    return request('GET', '/api/stats' + buildQuery({ start, end }))
   },
   getExportUrl(start, end) {
-    const token = storage.getToken()
-    const q = new URLSearchParams()
-    q.set('token', token)
-    if (start) q.set('start', start)
-    if (end)   q.set('end',   end)
-    return `${BASE_URL}/api/export?${q.toString()}`
+    return BASE_URL + '/api/export' + buildQuery({ token: storage.getToken(), start, end })
   },
 
   // 阈值

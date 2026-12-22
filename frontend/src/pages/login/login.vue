@@ -1,57 +1,49 @@
 <template>
   <view class="login-page">
-    <view class="bg-texture" />
-
-    <view class="login-body">
-      <view class="logo-wrap">
-        <view class="logo-icon">
-          <AppIcon name="logo" size="128rpx" />
-        </view>
-        <text class="sys-name">环境数据监测与管理系统</text>
+    <FieldScene size="fill">
+      <view class="intro" :style="{ paddingTop: padTop + 'px' }">
+        <text class="sys-name">环境数据监测</text>
+        <text class="sys-name">与管理系统</text>
         <text class="sys-sub">农业测绘智能巡检</text>
-        <view class="accent-line" />
+      </view>
+    </FieldScene>
+
+    <view class="sheet form">
+      <view class="field">
+        <AppIcon name="user" size="36rpx" color="#4F6156" />
+        <input
+          class="field-input"
+          v-model="username"
+          placeholder="请输入账号"
+          placeholder-style="color:#8C9A91"
+          :disabled="loading"
+        />
+      </view>
+      <view class="field">
+        <AppIcon name="lock" size="36rpx" color="#4F6156" />
+        <input
+          class="field-input"
+          v-model="password"
+          placeholder="请输入密码"
+          placeholder-style="color:#8C9A91"
+          :password="!showPwd"
+          :disabled="loading"
+          @confirm="handleLogin"
+        />
+        <view class="field-eye" @click="showPwd = !showPwd">
+          <AppIcon :name="showPwd ? 'eye-off' : 'eye'" size="36rpx" color="#4F6156" />
+        </view>
       </view>
 
-      <view class="login-card">
-        <text class="card-title">账号登录</text>
-
-        <view class="input-group">
-          <AppIcon name="user" size="36rpx" color="#8A968A" />
-          <input
-            class="input-field"
-            v-model="username"
-            placeholder="请输入账号"
-            placeholder-style="color:#C4BEB0"
-            :disabled="loading"
-          />
-        </view>
-
-        <view class="input-group">
-          <AppIcon name="lock" size="36rpx" color="#8A968A" />
-          <input
-            class="input-field"
-            v-model="password"
-            placeholder="请输入密码"
-            placeholder-style="color:#C4BEB0"
-            :password="!showPwd"
-            :disabled="loading"
-          />
-          <view class="eye-btn" @click="showPwd = !showPwd">
-            <AppIcon :name="showPwd ? 'eye-off' : 'eye'" size="36rpx" color="#8A968A" />
-          </view>
-        </view>
-
-        <view v-if="errorMsg" class="error-tip">
-          <AppIcon name="alert" size="28rpx" color="#D97706" />
-          <text>{{ errorMsg }}</text>
-        </view>
-
-        <button class="login-btn" :loading="loading" :disabled="loading" @click="handleLogin">
-          {{ loading ? '登录中...' : '登录' }}
-        </button>
+      <view v-if="errorMsg" class="error-tip">
+        <AppIcon name="alert" size="30rpx" color="#BE3230" />
+        <text>{{ errorMsg }}</text>
       </view>
 
-      <text class="version-text">v1.0.0 · 农业测绘智能小车</text>
+      <button class="btn-primary" :loading="loading" :disabled="loading" @click="handleLogin">
+        {{ loading ? '登录中…' : '登录' }}
+      </button>
+      <text class="version">v1.0.0 · 农业测绘智能小车</text>
     </view>
   </view>
 </template>
@@ -60,9 +52,12 @@
 import { ref } from 'vue'
 import { useAppStore } from '../../store/index'
 import { api } from '../../utils/api'
+import { statusBarPad } from '../../utils/format'
 import AppIcon from '../../components/AppIcon.vue'
+import FieldScene from '../../components/FieldScene.vue'
 
 const store    = useAppStore()
+const padTop   = statusBarPad()
 const username = ref('')
 const password = ref('')
 const showPwd  = ref(false)
@@ -87,135 +82,36 @@ async function handleLogin() {
 </script>
 
 <style lang="scss" scoped>
-.login-page {
-  min-height: 100vh;
-  background: $primary-dark;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.bg-texture {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(180deg, rgba(31, 107, 74, 0.55) 0%, transparent 48%),
-    repeating-linear-gradient(
-      90deg,
-      rgba(196, 163, 90, 0.08) 0,
-      rgba(196, 163, 90, 0.08) 2rpx,
-      transparent 2rpx,
-      transparent 56rpx
-    ),
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.04) 0,
-      rgba(255, 255, 255, 0.04) 1rpx,
-      transparent 1rpx,
-      transparent 48rpx
-    );
-}
-.login-body {
-  position: relative;
-  width: 100%;
-  max-width: 720rpx;
-  padding: 80rpx 48rpx 64rpx;
+.login-page { min-height: 100vh; display: flex; flex-direction: column; background: $bg; }
+.intro { padding: 0 48rpx; min-height: 620rpx; }
+.sys-name { display: block; font-size: 72rpx; font-weight: 800; line-height: 1.22; color: #fff; }
+.sys-name:first-child { margin-top: 72rpx; }
+.sys-sub  { display: block; margin-top: 16rpx; font-size: 30rpx; color: rgba(255, 255, 255, 0.92); }
+.form {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: 24rpx;
+  padding: 52rpx 48rpx calc(36rpx + env(safe-area-inset-bottom));
 }
-.logo-wrap { text-align: center; margin-bottom: 56rpx; }
-.logo-icon {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 20rpx;
-}
-.sys-name {
-  display: block;
-  font-size: 36rpx;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 1rpx;
-}
-.sys-sub {
-  display: block;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.72);
-  margin-top: 10rpx;
-  letter-spacing: 4rpx;
-}
-.accent-line {
-  width: 64rpx;
-  height: 6rpx;
-  background: $accent;
-  border-radius: 999rpx;
-  margin: 20rpx auto 0;
-}
-.login-card {
-  width: 100%;
-  background: $card;
-  border-radius: $radius-lg;
-  padding: 48rpx 40rpx 40rpx;
-  box-shadow: $shadow-md;
-}
-.card-title {
-  font-size: 34rpx;
-  font-weight: 700;
-  color: $text-dark;
-  margin-bottom: 36rpx;
-  display: block;
-}
-.input-group {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  background: $bg;
-  border-radius: $radius-sm;
-  margin-bottom: 24rpx;
-  padding: 0 24rpx;
-  height: 96rpx;
-  border: 2rpx solid $divider;
-}
-.input-field {
-  flex: 1;
-  font-size: 28rpx;
-  color: $text-dark;
-  background: transparent;
-  border: none;
-  height: 96rpx;
-  line-height: 96rpx;
-}
-.eye-btn { padding: 8rpx; }
-.error-tip {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  background: #FFF6E8;
-  border-radius: $radius-sm;
-  padding: 16rpx 20rpx;
-  margin-bottom: 20rpx;
-  font-size: 24rpx;
-  color: $color-warning;
-}
-.login-btn {
-  width: 100%;
-  height: 96rpx;
-  background: $primary;
-  color: #fff;
-  border: none;
-  border-radius: $radius-md;
-  font-size: 32rpx;
-  font-weight: 700;
-  margin-top: 8rpx;
-  box-shadow: 0 8rpx 24rpx rgba(31, 107, 74, 0.35);
-}
-.login-btn[disabled] { opacity: 0.7; }
-.version-text {
-  margin-top: 48rpx;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.5);
-  letter-spacing: 2rpx;
+.btn-primary { margin-top: 8rpx; }
+.version { text-align: center; font-size: 23rpx; color: $text-light; }
+
+@include wide {
+  .login-page { position: relative; min-height: max(100vh, 600px); }
+  .intro { padding: 4vh 5vw 0; }
+  .sys-name { font-size: clamp(44px, 4.4vw, 76px); }
+  .sys-name:first-child { margin-top: 24px; }
+  .sys-sub { font-size: 21px; }
+  .form {
+    position: absolute;
+    top: 50%;
+    right: clamp(32px, 9vw, 190px);
+    width: 400px;
+    margin: 0;
+    padding: 40px 36px 28px;
+    gap: 18px;
+    border-radius: 32px;
+    transform: translateY(-50%);
+  }
 }
 </style>

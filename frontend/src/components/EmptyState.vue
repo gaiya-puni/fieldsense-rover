@@ -1,6 +1,6 @@
 <template>
   <view class="empty">
-    <AppIcon name="empty" size="88rpx" color="#C4BEB0" />
+    <AppIcon name="empty" size="88rpx" color="#C3CEC6" />
     <text class="empty-text">{{ text }}</text>
     <view v-if="action" class="empty-btn" @click="$emit('action')">
       <text>{{ action }}</text>
@@ -24,7 +24,7 @@ defineEmits(['action'])
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 80rpx 40rpx;
+  padding: 72rpx 40rpx;
   gap: 16rpx;
 }
 .empty-text {

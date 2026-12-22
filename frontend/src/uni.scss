@@ -1,46 +1,45 @@
 /* 全局设计令牌 — 农业测绘巡检 */
 
 $primary:        #1F6B4A;
-$primary-dark:   #16563A;
+$primary-dark:   #12492F;
 $primary-light:  #2E8B64;
-$primary-soft:   rgba(31, 107, 74, 0.10);
+$primary-soft:   #E6F1EB;
 $accent:         #C4A35A;
-$soil:           #8D6E4C;
-$bg:             #F3F1EA;
+$bg:             #EFF3EA;
 $card:           #FFFFFF;
-$text-dark:      #1B2E1B;
-$text-mid:       #5C6B5C;
-$text-light:     #8A968A;
-$divider:        #E6E4D8;
+$fill:           #F5F8F3;
+$text-dark:      #17291F;
+$text-mid:       #4F6156;
+$text-light:     #6C7B71;
+$placeholder:    #A3AFA7;
+$divider:        #E4EAE1;
 
-$color-online:   #2E8B64;
-$color-offline:  #8A968A;
-$color-error:    #D64545;
-$color-warning:  #D97706;
+/* 状态色：始终配合文字或图标使用 */
+$color-online:   #1F7F55;
+$color-offline:  #6C7B71;
+$color-error:    #C93636;
+$color-error-soft:   #FCECEB;
+$color-warning:  #A85F00;
+$color-warning-soft: #FFF3DF;
 
-$color-temp:     #FF6B35;
-$color-hum:      #2196F3;
-$color-lux:      #E0A100;
-$color-co2:      #9C27B0;
+$shadow-sm: 0 2rpx 4rpx rgba(23, 41, 31, 0.03), 0 10rpx 28rpx rgba(23, 41, 31, 0.05);
+$shadow-md: 0 4rpx 8rpx rgba(23, 41, 31, 0.04), 0 20rpx 48rpx rgba(23, 41, 31, 0.10);
 
-$shadow-sm: 0 4rpx 16rpx rgba(27, 46, 27, 0.06);
-$shadow-md: 0 8rpx 28rpx rgba(27, 46, 27, 0.10);
-
-$radius-sm: 16rpx;
-$radius-md: 24rpx;
-$radius-lg: 32rpx;
+$radius-sm: 18rpx;
+$radius-md: 36rpx;
+$radius-lg: 44rpx;
 
 $page-pad-x: 32rpx;
-$tabbar-content: 112rpx;
-$tabbar-height: calc(112rpx + env(safe-area-inset-bottom));
-$page-tab-pad: calc(112rpx + env(safe-area-inset-bottom) + 32rpx);
+$page-tab-pad: calc(176rpx + env(safe-area-inset-bottom));
 
-.text-center { text-align: center; }
-.flex-center { display: flex; align-items: center; justify-content: center; }
-.flex-row    { display: flex; align-items: center; }
-.flex-between{ display: flex; align-items: center; justify-content: space-between; }
-.font-bold   { font-weight: 600; }
-.num {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
+/* 深色仪表面板、底部导航 */
+$panel:          #12291F;
+$panel-line:     rgba(255, 255, 255, 0.12);
+$panel-text:     #A9BDB1;
+$wheat:          #F0D48A;
+
+/* 宽屏（电脑浏览器）布局：左侧导航 + 多列内容；手机不受影响 */
+$sidebar: 220px;
+$wide-pad: max(13px, calc((100vw - #{$sidebar} - 1760px) / 2));      /* 超宽屏时内容居中，不无限拉长 */
+@mixin wide  { @media (min-width: 768px)  { @content; } }
+@mixin xwide { @media (min-width: 1200px) { @content; } }

@@ -1,29 +1,36 @@
 <template>
-  <view class="tab-bar">
-    <view
-      v-for="item in tabs"
-      :key="item.page"
-      class="tab-item"
-      :class="{ active: current === item.page }"
-      @click="go(item.page)"
-    >
-      <view class="tab-icon-wrap">
+  <view class="tab-dock" :class="{ sub }">
+    <view class="brand">
+      <view class="brand-icon"><image class="brand-rover" :src="ROVER_ICON" mode="aspectFit" /></view>
+      <text class="brand-name">环境数据监测</text>
+      <text class="brand-sub">农业测绘智能巡检</text>
+    </view>
+    <view class="tab-bar">
+      <view
+        v-for="item in tabs"
+        :key="item.page"
+        class="tab-item"
+        :class="{ active: current === item.page }"
+        @click="go(item.page)"
+      >
         <AppIcon
           :name="item.icon"
-          size="44rpx"
-          :color="current === item.page ? '#1F6B4A' : '#8A968A'"
+          size="40rpx"
+          :color="current === item.page ? '#12291F' : '#A9BDB1'"
         />
+        <text class="tab-label">{{ item.label }}</text>
       </view>
-      <text class="tab-label">{{ item.label }}</text>
     </view>
   </view>
 </template>
 
 <script setup>
 import AppIcon from './AppIcon.vue'
+import { ROVER_ICON } from '../utils/scene'
 
 const props = defineProps({
   current: { type: String, default: 'index' },
+  sub:     { type: Boolean, default: false },      // 二级页面：手机上不显示，电脑上仍保留侧栏
 })
 
 const tabs = [
@@ -41,52 +48,74 @@ const pageMap = {
 }
 
 function go(page) {
-  if (page === props.current) return
+  if (page === props.current && !props.sub) return
   uni.reLaunch({ url: pageMap[page] })
 }
 </script>
 
 <style lang="scss" scoped>
-.tab-bar {
+.tab-dock {
   position: fixed;
+  left: var(--window-left, 0px);
+  right: var(--window-right, 0px);
   bottom: 0;
-  left: 0;
-  right: 0;
-  height: $tabbar-height;
-  background: $card;
-  display: flex;
-  align-items: flex-start;
-  box-shadow: 0 -4rpx 20rpx rgba(27, 46, 27, 0.08);
   z-index: 999;
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1rpx solid $divider;
+  padding: 0 32rpx calc(24rpx + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, transparent 58rpx, $bg 58rpx);      /* 导航下方不露出滚动内容 */
+  pointer-events: none;
+}
+.tab-bar {
+  display: flex;
+  height: 116rpx;
+  padding: 12rpx;
+  border-radius: 58rpx;
+  background: $panel;
+  box-shadow: 0 0 0 10rpx $bg;      /* 外圈与页面同色，和下方深色面板分开 */
+  pointer-events: auto;
 }
 .tab-item {
   flex: 1;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4rpx;
-  padding-top: 12rpx;
-  color: $text-light;
+  gap: 10rpx;
+  border-radius: 46rpx;
+  color: $panel-text;
+  transition: flex 0.25s ease;
 }
-.tab-item.active { color: $primary; }
-.tab-icon-wrap {
-  width: 72rpx;
-  height: 52rpx;
-  border-radius: 999rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.tab-item.active { flex: 1.25; background: $wheat; color: $panel; }
+.tab-label { font-size: 26rpx; font-weight: 700; }
+.brand { display: none; }
+.tab-dock.sub { display: none; }
+
+@include wide {
+  .tab-dock, .tab-dock.sub {
+    display: block;
+    top: 0;
+    right: auto;
+    width: $sidebar;
+    padding: 28px 16px;
+    background: $panel;
+    pointer-events: auto;
+  }
+  .brand { display: block; padding: 0 8px 28px; }
+  .brand-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 76px;
+    height: 64px;
+    margin-bottom: 14px;
+    border-radius: 20px;
+    background: #CFE3D2;
+  }
+  .brand-rover { width: 58px; height: 42px; }
+  .brand-name { display: block; font-size: 20px; font-weight: 800; color: #fff; }
+  .brand-sub  { display: block; margin-top: 2px; font-size: 13px; color: $panel-text; }
+
+  .tab-bar { flex-direction: column; gap: 6px; height: auto; padding: 0; border-radius: 0; box-shadow: none; }
+  .tab-item, .tab-item.active { flex: none; justify-content: flex-start; gap: 12px; height: 50px; padding: 0 16px; border-radius: 16px; }
+  .tab-item:not(.active):hover { background: rgba(255, 255, 255, 0.07); }
+  .tab-label { font-size: 16px; }
 }
-.tab-item.active .tab-icon-wrap {
-  background: $primary-soft;
-}
-.tab-label {
-  font-size: 20rpx;
-  font-weight: 500;
-  line-height: 1;
-}
-.tab-item.active .tab-label { font-weight: 700; }
 </style>

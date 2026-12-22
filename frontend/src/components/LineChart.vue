@@ -1,258 +1,289 @@
 <template>
-  <view class="chart-outer">
-    <canvas
-      type="2d"
-      :id="cid"
-      :canvas-id="cid"
-      class="chart-canvas"
-      :style="{ width: width + 'px', height: height + 'px' }"
-      @touchstart="onPointer"
-      @tap="onPointer"
-    />
-    <view v-if="!data || data.length === 0" class="chart-empty">
-      <AppIcon name="chart" size="64rpx" color="#C4BEB0" />
-      <text>暂无趋势数据</text>
-    </view>
-    <view
-      v-else-if="tip"
-      class="chart-tip"
-      :style="{ left: tip.left + 'px', top: tip.top + 'px' }"
-    >
-      <text class="tip-time">{{ tip.label }}</text>
-      <text class="tip-val">{{ tip.value }}{{ unit }}</text>
-    </view>
+  <view
+    class="chart"
+    :id="cid + '_box'"
+    @touchstart="onPointer"
+    @touchmove="onPointer"
+    @mousemove="onPointer"
+    @mouseleave="tip = null"
+  >
+    <canvas v-if="width" :id="cid" :canvas-id="cid" class="chart-canvas" :style="{ width: width + 'px', height: height + 'px' }" />
+    <template v-if="tip">
+      <view class="cross" :style="{ left: tip.x + 'px', top: pad.top + 'px', height: plotH + 'px' }" />
+      <view class="dot" :style="{ left: tip.x + 'px', top: tip.y + 'px', background: color }" />
+      <view class="tip" :style="{ left: tip.left + 'px' }">
+        <text class="tip-val num">{{ tip.value }} {{ unit }}</text>
+        <text class="tip-time num">{{ tip.time }}</text>
+      </view>
+    </template>
   </view>
 </template>
 
 <script setup>
-import { onMounted, watch, nextTick, ref } from 'vue'
-import AppIcon from './AppIcon.vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { pad2, parseTs } from '../utils/format'
 
 const props = defineProps({
-  data:   { type: Array,  default: () => [] },
+  data:   { type: Array,  default: () => [] },   // [{ timestamp, value }]，按时间升序
   color:  { type: String, default: '#1F6B4A' },
   unit:   { type: String, default: '' },
-  width:  { type: Number, default: 300 },
-  height: { type: Number, default: 200 },
+  limits: { type: Array,  default: () => [] },   // [{ label, value }]，落在纵轴范围内才画
 })
 
-const PAD = { top: 20, bottom: 36, left: 52, right: 16 }
+const TIP_W = 104
+const INK = '#A9BDB1'
+const GRID = 'rgba(255,255,255,0.10)'
+const SURFACE = '#12291F'
+const LIMIT = '#F58B84'
+const MINUTE = 60000
+
 const cid = 'lc_' + Math.random().toString(36).slice(2, 8)
+const instance = getCurrentInstance()
 const tip = ref(null)
+let redrawTimer = null
 
-function hexToRgba(hex, a) {
-  const h = String(hex || '#1F6B4A').replace('#', '')
-  const n = h.length === 3 ? h.split('').map(c => c + c).join('') : h
-  const r = parseInt(n.slice(0, 2), 16) || 0
-  const g = parseInt(n.slice(2, 4), 16) || 0
-  const b = parseInt(n.slice(4, 6), 16) || 0
-  return `rgba(${r},${g},${b},${a})`
+// 大小由外层容器决定，窗口缩放时重新测量
+const width  = ref(0)
+const height = ref(0)
+const large  = computed(() => width.value > 560)
+const pad    = computed(() => (large.value
+  ? { top: 18, bottom: 32, left: 50, right: 16 }
+  : { top: 16, bottom: 26, left: 38, right: 12 }))
+
+const plotW = computed(() => width.value - pad.value.left - pad.value.right)
+const plotH = computed(() => height.value - pad.value.top - pad.value.bottom)
+
+const points = computed(() => props.data
+  .map(d => ({ t: parseTs(d.timestamp)?.getTime(), v: d.value == null ? NaN : Number(d.value), ts: d.timestamp }))
+  .filter(p => p.t != null && Number.isFinite(p.v)))
+
+// 纵轴取整齐的刻度
+function niceRange(lo, hi) {
+  if (hi === lo) {
+    const half = Math.max(Math.abs(hi) * 0.05, 1)
+    lo -= half
+    hi += half
+  }
+  const raw = (hi - lo) / 4
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map(n => n * mag).find(s => s >= raw)
+  return { min: Math.floor(lo / step) * step, max: Math.ceil(hi / step) * step, step }
 }
 
-function layout() {
-  const W = props.width
-  const H = props.height
+const scale = computed(() => {
+  const pts = points.value
+  if (!pts.length) return null
+  const vals = pts.map(p => p.v)
+  const range = niceRange(Math.min(...vals), Math.max(...vals))
+  const t0 = pts[0].t
+  const t1 = pts[pts.length - 1].t
   return {
-    W, H,
-    cW: W - PAD.left - PAD.right,
-    cH: H - PAD.top - PAD.bottom,
+    ...range, t0, t1,
+    x: t => pad.value.left + (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5) * plotW.value,
+    y: v => pad.value.top + plotH.value - ((v - range.min) / (range.max - range.min)) * plotH.value,
   }
+})
+
+function valueLabel(v, step) {
+  if (Math.abs(v) >= 10000) return `${+(v / 1000).toFixed(1)}k`
+  return step < 1 || step % 1 ? v.toFixed(1) : String(Math.round(v))
 }
 
-function xy(i, value, minV, range, cW, cH, n) {
-  const x = PAD.left + (n > 1 ? (i / (n - 1)) : 0.5) * cW
-  const y = PAD.top + cH - ((value - minV) / range) * cH
-  return { x, y }
-}
-
-function statsRange(data) {
-  const vals = data.map(d => d.value)
-  const rawMin = Math.min(...vals)
-  const rawMax = Math.max(...vals)
-  const padRange = (rawMax - rawMin) * 0.15 || 1
-  const minV = rawMin - padRange
-  const maxV = rawMax + padRange
-  return { minV, maxV, range: maxV - minV, rawMin, rawMax }
-}
-
-function keyDots(data) {
-  const n = data.length
-  if (!n) return []
-  let minI = 0
-  let maxI = 0
-  data.forEach((d, i) => {
-    if (d.value < data[minI].value) minI = i
-    if (d.value > data[maxI].value) maxI = i
-  })
-  return [...new Set([0, n - 1, minI, maxI])]
-}
-
-function drawChart() {
-  if (!props.data || props.data.length === 0) return
-  nextTick(() => {
-    const query = uni.createSelectorQuery()
-    query.select('#' + cid).fields({ node: true, size: true }).exec(res => {
-      if (!res || !res[0] || !res[0].node) return
-      const canvas = res[0].node
-      const W = res[0].width  || props.width
-      const H = res[0].height || props.height
-      const dpr = uni.getSystemInfoSync().pixelRatio || 1
-      canvas.width  = W * dpr
-      canvas.height = H * dpr
-      const ctx = canvas.getContext('2d')
-      ctx.scale(dpr, dpr)
-      render(ctx, W, H)
-    })
-  })
-}
-
-function render(ctx, W, H) {
-  const data = props.data
-  const cW = W - PAD.left - PAD.right
-  const cH = H - PAD.top - PAD.bottom
-  const n = data.length
-  const { minV, maxV, range } = statsRange(data)
-  const color = props.color
-
-  ctx.clearRect(0, 0, W, H)
-  ctx.fillStyle = '#FFFFFF'
-  ctx.fillRect(0, 0, W, H)
-
-  const ROWS = 4
-  ctx.strokeStyle = '#E6E4D8'
-  ctx.lineWidth = 1
-  if (ctx.setLineDash) ctx.setLineDash([3, 3])
-  for (let i = 0; i <= ROWS; i++) {
-    const y = PAD.top + (cH / ROWS) * i
-    ctx.beginPath(); ctx.moveTo(PAD.left, y); ctx.lineTo(PAD.left + cW, y); ctx.stroke()
-    ctx.fillStyle = '#8A968A'
-    ctx.font = '10px sans-serif'
-    ctx.textAlign = 'right'
-    ctx.textBaseline = 'middle'
-    ctx.fillText((maxV - (range / ROWS) * i).toFixed(1), PAD.left - 5, y)
+function timeTicks({ t0, t1 }) {
+  const step = [1, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440, 2880]
+    .map(m => m * MINUTE).find(s => (t1 - t0) / s <= (large.value ? 9 : 5)) || 2880 * MINUTE
+  const ticks = []
+  for (let t = new Date(t0).setHours(0, 0, 0, 0); t <= t1; t += step) {
+    if (t < t0) continue
+    const d = new Date(t)
+    const midnight = d.getHours() === 0 && d.getMinutes() === 0
+    ticks.push({ t, label: midnight ? `${d.getMonth() + 1}/${d.getDate()}` : `${pad2(d.getHours())}:${pad2(d.getMinutes())}` })
   }
-  if (ctx.setLineDash) ctx.setLineDash([])
+  return ticks
+}
 
-  const step = Math.max(1, Math.floor(n / 5))
-  ctx.fillStyle = '#8A968A'
-  ctx.font = '10px sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'alphabetic'
-  for (let i = 0; i < n; i += step) {
-    const x = PAD.left + (n > 1 ? (i / (n - 1)) : 0.5) * cW
-    ctx.fillText((data[i].label || '').slice(-5), x, H - 6)
-  }
-
-  const grad = ctx.createLinearGradient(0, PAD.top, 0, PAD.top + cH)
-  grad.addColorStop(0, hexToRgba(color, 0.35))
-  grad.addColorStop(1, hexToRgba(color, 0))
-  ctx.beginPath()
-  data.forEach((d, i) => {
-    const { x, y } = xy(i, d.value, minV, range, cW, cH, n)
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+// 采集中断的时间段断开，不连成一条直线
+function segments(pts) {
+  const gaps = pts.slice(1).map((p, i) => p.t - pts[i].t).sort((a, b) => a - b)
+  const maxGap = (gaps[Math.floor(gaps.length / 2)] || 0) * 6
+  const list = [[pts[0]]]
+  pts.slice(1).forEach((p, i) => {
+    if (maxGap && p.t - pts[i].t > maxGap) list.push([])
+    list[list.length - 1].push(p)
   })
-  ctx.lineTo(PAD.left + cW, PAD.top + cH)
-  ctx.lineTo(PAD.left, PAD.top + cH)
-  ctx.closePath()
-  ctx.fillStyle = grad
-  ctx.fill()
+  return list
+}
 
-  ctx.strokeStyle = color
-  ctx.lineWidth = 2.5
-  ctx.lineJoin = 'round'
-  ctx.lineCap = 'round'
-  ctx.beginPath()
-  data.forEach((d, i) => {
-    const { x, y } = xy(i, d.value, minV, range, cW, cH, n)
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
-  })
-  ctx.stroke()
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`
+}
 
-  const dots = keyDots(data)
-  if (tip.value) dots.push(tip.value.index)
-  ctx.fillStyle = color
-  ;[...new Set(dots)].forEach(i => {
-    if (i < 0 || i >= n) return
-    const { x, y } = xy(i, data[i].value, minV, range, cW, cH, n)
+function draw() {
+  if (!width.value) return
+  // 使用各端通用的旧版画布接口：H5 和 App 都支持，且框架会自动处理高清屏缩放。
+  const ctx = uni.createCanvasContext(cid, instance.proxy)
+  const s = scale.value
+  if (!s) { ctx.draw(); return }
+  const right = pad.value.left + plotW.value
+  const bottom = pad.value.top + plotH.value
+
+  ctx.setFontSize(large.value ? 13 : 10)
+  ctx.setLineWidth(1)
+  ctx.setStrokeStyle(GRID)
+  ctx.setFillStyle(INK)
+  ctx.setTextBaseline('middle')
+  ctx.setTextAlign('right')
+  const rows = Math.round((s.max - s.min) / s.step)
+  for (let i = 0; i <= rows; i++) {
+    const v = s.min + i * s.step
     ctx.beginPath()
-    ctx.arc(x, y, tip.value && tip.value.index === i ? 5 : 3, 0, Math.PI * 2)
-    ctx.fill()
-    if (tip.value && tip.value.index === i) {
-      ctx.strokeStyle = '#fff'
-      ctx.lineWidth = 2
-      ctx.stroke()
-    }
+    ctx.moveTo(pad.value.left, s.y(v))
+    ctx.lineTo(right, s.y(v))
+    ctx.stroke()
+    ctx.fillText(valueLabel(v, s.step), pad.value.left - 6, s.y(v))
+  }
+  timeTicks(s).forEach(({ t, label }) => {
+    const x = s.x(t)
+    ctx.setTextAlign(x > right - 14 ? 'right' : x < pad.value.left + 14 ? 'left' : 'center')
+    ctx.fillText(label, x, bottom + (large.value ? 19 : 15))
   })
-}
 
-function pointerX(e) {
-  if (e.touches && e.touches[0]) return e.touches[0].x
-  if (e.changedTouches && e.changedTouches[0]) return e.changedTouches[0].x
-  if (e.detail && e.detail.x != null) return e.detail.x
-  return null
+  segments(points.value).forEach(seg => {
+    const first = seg[0]
+    const last = seg[seg.length - 1]
+    const trace = () => seg.forEach((p, i) => (i ? ctx.lineTo(s.x(p.t), s.y(p.v)) : ctx.moveTo(s.x(p.t), s.y(p.v))))
+    if (seg.length > 1) {
+      const wash = ctx.createLinearGradient(0, pad.value.top, 0, bottom)
+      wash.addColorStop(0, rgba(props.color, 0.34))
+      wash.addColorStop(1, rgba(props.color, 0.02))
+      ctx.beginPath()
+      trace()
+      ctx.lineTo(s.x(last.t), bottom)
+      ctx.lineTo(s.x(first.t), bottom)
+      ctx.closePath()
+      ctx.setFillStyle(wash)
+      ctx.fill()
+    }
+    ctx.beginPath()
+    trace()
+    if (seg.length === 1) ctx.lineTo(s.x(first.t) + 0.1, s.y(first.v))
+    ctx.setStrokeStyle(props.color)
+    ctx.setLineWidth(2)
+    ctx.setLineJoin('round')
+    ctx.setLineCap('round')
+    ctx.stroke()
+  })
+
+  // 阈值线
+  ctx.setLineWidth(1)
+  ctx.setLineCap('butt')
+  props.limits.filter(l => l.value >= s.min && l.value <= s.max).forEach(l => {
+    const y = s.y(l.value)
+    if (bottom - y < 6) return          // 几乎贴着横轴，画出来只会和曲线重叠
+    ctx.setLineDash([4, 3], 0)
+    ctx.setStrokeStyle(LIMIT)
+    ctx.beginPath()
+    ctx.moveTo(pad.value.left, y)
+    ctx.lineTo(right, y)
+    ctx.stroke()
+    ctx.setLineDash([], 0)
+    ctx.setFillStyle(LIMIT)
+    ctx.setTextAlign('left')
+    ctx.fillText(`${l.label} ${l.value}`, pad.value.left + 4, y - pad.value.top < 14 ? y + 10 : y - 10)
+  })
+
+  // 最新一点
+  const end = points.value[points.value.length - 1]
+  ctx.beginPath()
+  ctx.arc(s.x(end.t), s.y(end.v), 6, 0, Math.PI * 2)
+  ctx.setFillStyle(SURFACE)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(s.x(end.t), s.y(end.v), 4, 0, Math.PI * 2)
+  ctx.setFillStyle(props.color)
+  ctx.fill()
+  ctx.draw()
 }
 
 function onPointer(e) {
-  const data = props.data
-  if (!data || !data.length) return
-  const x = pointerX(e)
-  if (x == null) return
-  const { cW } = layout()
-  const n = data.length
-  let i = Math.round(((x - PAD.left) / cW) * (n - 1))
-  i = Math.max(0, Math.min(n - 1, i))
-  const { minV, range } = statsRange(data)
-  const { cH } = layout()
-  const pos = xy(i, data[i].value, minV, range, cW, cH, n)
-  const left = Math.max(8, Math.min(props.width - 96, pos.x - 40))
-  const top = Math.max(4, pos.y - 42)
-  const val = Number(data[i].value)
-  tip.value = {
-    index: i,
-    left,
-    top,
-    label: data[i].label || '',
-    value: Number.isInteger(val) ? val : val.toFixed(1),
-  }
-  drawChart()
+  const s = scale.value
+  if (!s) return
+  const touch = (e.touches && e.touches[0]) || e
+  const clientX = touch.clientX
+  if (clientX == null) return
+  uni.createSelectorQuery().in(instance.proxy).select(`#${cid}_box`).boundingClientRect(rect => {
+    if (!rect) return
+    const px = clientX - rect.left
+    const p = points.value.reduce((a, b) => (Math.abs(s.x(b.t) - px) < Math.abs(s.x(a.t) - px) ? b : a))
+    const x = s.x(p.t)
+    tip.value = {
+      x,
+      y: s.y(p.v),
+      left: x + 10 + TIP_W > width.value ? x - 10 - TIP_W : x + 10,
+      value: Number.isInteger(p.v) || Math.abs(p.v) >= 1000 ? Math.round(p.v) : p.v.toFixed(1),
+      time: String(p.ts).slice(5, 16),
+    }
+  }).exec()
 }
 
-onMounted(drawChart)
-watch(() => [props.data, props.color, props.width], () => {
+function measure() {
+  uni.createSelectorQuery().in(instance.proxy).select(`#${cid}_box`).boundingClientRect(rect => {
+    if (!rect || !rect.width) return
+    width.value  = Math.floor(rect.width)
+    height.value = Math.floor(rect.height)
+  }).exec()
+}
+
+onMounted(() => {
+  nextTick(measure)
+  uni.onWindowResize(measure)
+})
+onUnmounted(() => {
+  clearTimeout(redrawTimer)
+  uni.offWindowResize(measure)
+})
+watch(() => [props.data, props.color, props.limits], () => {
   tip.value = null
-  drawChart()
-}, { deep: true })
+  nextTick(draw)
+})
+watch([width, height], () => {
+  tip.value = null
+  nextTick(draw)
+  // 画布组件改变尺寸后会把旧画面贴回来，等它处理完再画一次
+  clearTimeout(redrawTimer)
+  redrawTimer = setTimeout(draw, 200)
+})
 </script>
 
 <style lang="scss" scoped>
-.chart-outer {
-  position: relative;
-  background: $card;
-  border-radius: $radius-sm;
-  overflow: hidden;
-}
+.chart { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .chart-canvas { display: block; }
-.chart-empty {
+.cross {
   position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12rpx;
-  color: $text-light;
-  font-size: 26rpx;
-}
-.chart-tip {
-  position: absolute;
-  min-width: 140rpx;
-  padding: 8rpx 14rpx;
-  background: rgba(27, 46, 27, 0.88);
-  border-radius: 12rpx;
+  width: 1px;
+  background: #fff;
+  opacity: 0.4;
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
 }
-.tip-time { font-size: 20rpx; color: rgba(255,255,255,0.7); }
-.tip-val  { font-size: 24rpx; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  pointer-events: none;
+}
+.tip {
+  position: absolute;
+  top: 4px;
+  width: 104px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #fff;
+  pointer-events: none;
+}
+.tip-val  { display: block; font-size: 17px; font-weight: 600; line-height: 1.1; color: $text-dark; }
+.tip-time { display: block; margin-top: 2px; font-size: 12px; color: $text-mid; }
 </style>

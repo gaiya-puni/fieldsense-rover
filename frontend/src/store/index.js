@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { storage } from '../utils/storage'
+import { METRICS, metricLevel, thresholdOf } from '../utils/metrics'
+import { formatMetric } from '../utils/format'
 
 export const useAppStore = defineStore('app', {
   state: () => ({
@@ -8,11 +10,15 @@ export const useAppStore = defineStore('app', {
     latest:     null,
     thresholds: null,
     alerts:     [],
+    linkError:  '',     // 最近一次取数失败的原因；非空时页面上的数据是旧的
   }),
 
   getters: {
     isLoggedIn: (s) => !!s.token,
-    deviceOnline: (s) => s.latest?.device_status === 'online',
+    deviceStatus: (s) => {
+      if (s.linkError || !s.latest) return 'offline'
+      return ['online', 'error'].includes(s.latest.device_status) ? s.latest.device_status : 'offline'
+    },
   },
 
   actions: {
@@ -26,29 +32,36 @@ export const useAppStore = defineStore('app', {
       this.token  = ''
       this.user   = null
       this.latest = null
+      this.alerts = []
+      this.linkError = ''
       storage.clearAll()
       uni.reLaunch({ url: '/pages/login/login' })
     },
     setLatest(data) {
       this.latest = data
+      this.linkError = ''
       this._computeAlerts()
+    },
+    setLinkError(message) {
+      this.linkError = message
     },
     setThresholds(t) {
       this.thresholds = t
       this._computeAlerts()
     },
     _computeAlerts() {
-      if (!this.latest || !this.thresholds) { this.alerts = []; return }
-      const d = this.latest, t = this.thresholds
-      const list = []
-      if (d.temp_c   > t.temp_max)  list.push(`温度偏高 ${d.temp_c}°C（阈值 ${t.temp_max}°C）`)
-      if (d.temp_c   < t.temp_min)  list.push(`温度偏低 ${d.temp_c}°C（阈值 ${t.temp_min}°C）`)
-      if (d.hum_pct  > t.hum_max)   list.push(`湿度偏高 ${d.hum_pct}%（阈值 ${t.hum_max}%）`)
-      if (d.hum_pct  < t.hum_min)   list.push(`湿度偏低 ${d.hum_pct}%（阈值 ${t.hum_min}%）`)
-      if (d.lux      > t.lux_max)   list.push(`光照过强 ${d.lux}lx（阈值 ${t.lux_max}lx）`)
-      if (d.lux      < t.lux_min)   list.push(`光照不足 ${d.lux}lx（阈值 ${t.lux_min}lx）`)
-      if (d.co2_ppm  > t.co2_max)   list.push(`CO₂超标 ${d.co2_ppm}ppm（阈值 ${t.co2_max}ppm）`)
-      this.alerts = list
+      this.alerts = METRICS
+        .filter(m => metricLevel(m, this.latest?.[m.key], this.thresholds) === 'over')
+        .map(m => {
+          const value = Number(this.latest[m.key])
+          const { max } = thresholdOf(m, this.thresholds)
+          const high = max != null && value > max
+          const limit = high ? max : thresholdOf(m, this.thresholds).min
+          return {
+            key: m.key,
+            text: `${m.label}${high ? '偏高' : '偏低'} ${formatMetric(m.key, value)}${m.unit}（${high ? '上限' : '下限'} ${limit}）`,
+          }
+        })
     },
   },
 })

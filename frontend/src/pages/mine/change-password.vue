@@ -1,66 +1,29 @@
 <template>
-  <view class="page-container">
-    <view class="content">
-      <view class="form-card">
-        <text class="form-title">修改密码</text>
-        <text class="form-desc">请输入原密码及新密码</text>
-
-        <view class="input-group">
-          <text class="input-label">原密码</text>
-          <view class="input-wrap">
-            <AppIcon name="lock" size="36rpx" color="#8A968A" />
-            <input
-              class="input-field"
-              v-model="oldPwd"
-              :password="!show.old"
-              placeholder="请输入原密码"
-              placeholder-style="color:#C4BEB0"
-            />
-            <view class="eye-btn" @click="show.old = !show.old">
-              <AppIcon :name="show.old ? 'eye-off' : 'eye'" size="36rpx" color="#8A968A" />
-            </view>
+  <view class="page">
+    <view class="card">
+      <view v-for="f in fields" :key="f.key" class="group">
+        <text class="label">{{ f.label }}</text>
+        <view class="field">
+          <AppIcon name="lock" size="36rpx" color="#6C7B71" />
+          <input
+            class="field-input"
+            v-model="form[f.key]"
+            :password="!show[f.key]"
+            :placeholder="f.placeholder"
+            placeholder-style="color:#A3AFA7"
+          />
+          <view class="field-eye" @click="show[f.key] = !show[f.key]">
+            <AppIcon :name="show[f.key] ? 'eye-off' : 'eye'" size="36rpx" color="#6C7B71" />
           </view>
         </view>
-
-        <view class="input-group">
-          <text class="input-label">新密码</text>
-          <view class="input-wrap">
-            <AppIcon name="lock" size="36rpx" color="#8A968A" />
-            <input
-              class="input-field"
-              v-model="newPwd"
-              :password="!show.next"
-              placeholder="请输入新密码（至少6位）"
-              placeholder-style="color:#C4BEB0"
-            />
-            <view class="eye-btn" @click="show.next = !show.next">
-              <AppIcon :name="show.next ? 'eye-off' : 'eye'" size="36rpx" color="#8A968A" />
-            </view>
-          </view>
-        </view>
-
-        <view class="input-group">
-          <text class="input-label">确认新密码</text>
-          <view class="input-wrap">
-            <AppIcon name="lock" size="36rpx" color="#8A968A" />
-            <input
-              class="input-field"
-              v-model="confirmPwd"
-              :password="!show.confirm"
-              placeholder="再次输入新密码"
-              placeholder-style="color:#C4BEB0"
-            />
-            <view class="eye-btn" @click="show.confirm = !show.confirm">
-              <AppIcon :name="show.confirm ? 'eye-off' : 'eye'" size="36rpx" color="#8A968A" />
-            </view>
-          </view>
-        </view>
-
-        <view v-if="errMsg" class="err-tip"><text>{{ errMsg }}</text></view>
-
-        <button class="save-btn" :loading="loading" @click="submit">保存修改</button>
       </view>
+
+      <view v-if="errMsg" class="error-tip"><text>{{ errMsg }}</text></view>
+      <button class="btn-primary" :loading="loading" :disabled="loading" @click="submit">保存修改</button>
+      <text class="note">修改成功后需要用新密码重新登录</text>
     </view>
+
+    <TabBar current="mine" sub />
   </view>
 </template>
 
@@ -69,24 +32,29 @@ import { reactive, ref } from 'vue'
 import { api } from '../../utils/api'
 import { useAppStore } from '../../store/index'
 import AppIcon from '../../components/AppIcon.vue'
+import TabBar from '../../components/TabBar.vue'
 
-const store      = useAppStore()
-const oldPwd     = ref('')
-const newPwd     = ref('')
-const confirmPwd = ref('')
-const errMsg     = ref('')
-const loading    = ref(false)
-const show       = reactive({ old: false, next: false, confirm: false })
+const fields = [
+  { key: 'old',     label: '原密码',     placeholder: '请输入原密码' },
+  { key: 'next',    label: '新密码',     placeholder: '至少 6 位' },
+  { key: 'confirm', label: '确认新密码', placeholder: '再次输入新密码' },
+]
+
+const store   = useAppStore()
+const form    = reactive({ old: '', next: '', confirm: '' })
+const show    = reactive({ old: false, next: false, confirm: false })
+const errMsg  = ref('')
+const loading = ref(false)
 
 async function submit() {
   errMsg.value = ''
-  if (!oldPwd.value)               { errMsg.value = '请输入原密码';          return }
-  if (newPwd.value.length < 6)     { errMsg.value = '新密码至少6位';          return }
-  if (newPwd.value !== confirmPwd.value) { errMsg.value = '两次密码不一致';   return }
+  if (!form.old)                  { errMsg.value = '请输入原密码';   return }
+  if (form.next.length < 6)       { errMsg.value = '新密码至少 6 位'; return }
+  if (form.next !== form.confirm) { errMsg.value = '两次密码不一致'; return }
 
   loading.value = true
   try {
-    await api.changePassword(oldPwd.value, newPwd.value)
+    await api.changePassword(form.old, form.next)
     uni.showToast({ title: '密码修改成功', icon: 'success' })
     setTimeout(() => {
       store.logout()
@@ -100,64 +68,14 @@ async function submit() {
 </script>
 
 <style lang="scss" scoped>
-.page-container { background: $bg; min-height: 100vh; }
-.content  { padding: 32rpx $page-pad-x; }
+.page  { min-height: calc(100vh - var(--window-top)); padding-top: 8rpx; background: $bg; }
+.group { margin-bottom: 28rpx; }
+.label { display: block; margin-bottom: 12rpx; font-size: 26rpx; font-weight: 600; color: $text-dark; }
+.error-tip { margin-bottom: 24rpx; }
+.note  { display: block; margin-top: 20rpx; text-align: center; font-size: 23rpx; color: $text-light; }
 
-.form-card {
-  background: $card;
-  border-radius: $radius-lg;
-  padding: 40rpx 36rpx;
-  box-shadow: $shadow-md;
-}
-.form-title { display: block; font-size: 36rpx; font-weight: 700; color: $text-dark; margin-bottom: 8rpx; }
-.form-desc  { display: block; font-size: 24rpx; color: $text-light; margin-bottom: 36rpx; }
-
-.input-group { margin-bottom: 28rpx; }
-.input-label {
-  display: block;
-  font-size: 24rpx;
-  color: $text-mid;
-  font-weight: 500;
-  margin-bottom: 10rpx;
-}
-.input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  height: 96rpx;
-  background: $bg;
-  border-radius: $radius-sm;
-  padding: 0 24rpx;
-  border: 2rpx solid $divider;
-}
-.input-field {
-  flex: 1;
-  font-size: 28rpx;
-  color: $text-dark;
-  height: 96rpx;
-  background: transparent;
-}
-.eye-btn { padding: 8rpx; }
-
-.err-tip {
-  background: #FDECEC;
-  border-radius: $radius-sm;
-  padding: 16rpx 20rpx;
-  font-size: 24rpx;
-  color: $color-error;
-  margin-bottom: 24rpx;
-}
-
-.save-btn {
-  width: 100%;
-  height: 96rpx;
-  background: $primary;
-  color: #fff;
-  font-size: 32rpx;
-  font-weight: 700;
-  border-radius: $radius-md;
-  border: none;
-  box-shadow: 0 8rpx 24rpx rgba(31, 107, 74, 0.32);
-  margin-top: 8rpx;
+@include wide {
+  .page { padding: 40px 32px 40px calc(#{$sidebar} + 32px); }
+  .card { max-width: 520px; margin: 0 auto; padding: 32px; }
 }
 </style>
