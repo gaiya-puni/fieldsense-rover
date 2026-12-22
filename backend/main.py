@@ -7,6 +7,7 @@ import csv
 import io
 import logging
 from datetime import datetime, timedelta
+from itertools import islice
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -14,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from auth import (authenticate_user, create_access_token,
-                  get_current_user, get_password_hash)
+                  get_current_user, get_download_user, get_password_hash)
 from config import ACCESS_TOKEN_EXPIRE_MINUTES, OFFLINE_AFTER_SECONDS
 from database import get_db, init_db
 from models import ChangePassword, SensorData, Thresholds, Token, UserLogin
@@ -137,7 +138,7 @@ def get_history(
     conn = get_db()
     total = conn.execute(f"SELECT COUNT(*) FROM sensor_data {where}", params).fetchone()[0]
     rows = conn.execute(
-        f"SELECT * FROM sensor_data {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM sensor_data {where} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
         params + [page_size, offset],
     ).fetchall()
     conn.close()
@@ -187,27 +188,32 @@ def get_trend(
     hours: int = Query(24, ge=1, le=168),
     _: dict = Depends(get_current_user),
 ):
-    """获取指定指标最近 N 小时的趋势数据（最多 200 点）。"""
+    """获取指定指标最近 N 小时的趋势数据（超过 200 点时等间隔抽样，保留最新一条）。"""
     allowed = {"temp_c", "hum_pct", "lux", "co2_ppm"}
     if metric not in allowed:
         raise HTTPException(status_code=400, detail="metric 无效")
 
     since = (datetime.now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
+    total = conn.execute(
+        "SELECT COUNT(*) FROM sensor_data WHERE timestamp >= ?", (since,)
+    ).fetchone()[0]
+    step = max(1, -(-total // 200))
     rows = conn.execute(
         f"SELECT timestamp, {metric} AS value FROM sensor_data "
-        f"WHERE timestamp >= ? ORDER BY timestamp ASC LIMIT 200",
+        f"WHERE timestamp >= ? ORDER BY timestamp ASC",
         (since,),
-    ).fetchall()
+    )
+    data = [dict(r) for r in islice(rows, (total - 1) % step, None, step)]
     conn.close()
-    return [dict(r) for r in rows]
+    return data
 
 
 @app.get("/api/export")
 def export_csv(
     start: Optional[str] = Query(None),
     end: Optional[str] = Query(None),
-    _: dict = Depends(get_current_user),
+    _: dict = Depends(get_download_user),
 ):
     """导出 CSV 文件。"""
     conditions = []

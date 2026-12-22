@@ -198,11 +198,14 @@ def _csv_loop():
             if position > size:
                 position = 0
 
-            with open(CSV_SOURCE_FILE, "r", encoding="utf-8", errors="ignore") as f:
+            with open(CSV_SOURCE_FILE, "rb") as f:
                 f.seek(position)
-                for line in f:
-                    _parse_and_save(line)
-                position = f.tell()
+                for raw in f:
+                    # 没有换行符的末尾行说明还没写完，留到下次再读。
+                    if not raw.endswith(b"\n"):
+                        break
+                    _parse_and_save(raw.decode("utf-8", errors="ignore"))
+                    position += len(raw)
         except Exception as e:
             logger.exception("读取 CSV 失败: %s", e)
 

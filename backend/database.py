@@ -33,6 +33,8 @@ def init_db():
             timestamp    TEXT
         )
     """)
+    # 去重、趋势、历史查询都按 timestamp 过滤，没有索引时重启补读 CSV 会非常慢。
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data_timestamp ON sensor_data(timestamp)")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (

@@ -7,14 +7,19 @@ env_sensor_bridge and exposes the API shape expected by the existing APP.
 """
 
 import csv
+import hashlib
+import hmac
 import io
 import json
+import math
 import os
+import secrets
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import islice
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
@@ -28,7 +33,7 @@ OFFLINE_AFTER_SECONDS = int(os.getenv("OFFLINE_AFTER_SECONDS", "30"))
 
 DEFAULT_USERNAME = os.getenv("DEFAULT_USERNAME", "admin")
 DEFAULT_PASSWORD = os.getenv("DEFAULT_PASSWORD", "admin123")
-LOCAL_TOKEN = "fieldsense-local-token"
+SESSION_TTL_SECONDS = 24 * 3600
 
 DEFAULT_THRESHOLDS = {
     "temp_max": 35.0,
@@ -39,6 +44,7 @@ DEFAULT_THRESHOLDS = {
     "lux_min": 50.0,
     "co2_max": 1000.0,
 }
+THRESHOLD_KEYS = ("temp_max", "temp_min", "hum_max", "hum_min", "lux_max", "lux_min", "co2_max")
 
 
 def now_str():
@@ -68,6 +74,8 @@ def init_db():
             timestamp TEXT
         )
     """)
+    # 去重、趋势、历史查询都按 timestamp 过滤，没有索引时重启补读 CSV 会非常慢。
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_sensor_data_timestamp ON sensor_data(timestamp)")
     cur.execute("""
         CREATE TABLE IF NOT EXISTS thresholds (
             id INTEGER PRIMARY KEY,
@@ -78,6 +86,20 @@ def init_db():
             lux_max REAL,
             lux_min REAL,
             co2_max REAL
+        )
+    """)
+    # 不复用 main.py 的 users 表：那里存的是 bcrypt 哈希，标准库无法校验。
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS simple_auth (
+            username TEXT PRIMARY KEY,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS simple_sessions (
+            token TEXT PRIMARY KEY,
+            expires_at REAL NOT NULL
         )
     """)
     cur.execute("SELECT id FROM thresholds WHERE id=1")
@@ -110,40 +132,77 @@ def parse_csv_line(line):
     if row[0].lower() in ("timestamp", "time"):
         return None
 
+    co2, temp, hum, lux = [float(cell) for cell in row[1:5]]
+    if not all(math.isfinite(v) for v in (co2, temp, hum, lux)):
+        raise ValueError("non-finite value")
     return {
         "connected": 1,
         "device_status": "online",
         "last_seen": row[0],
-        "co2_ppm": float(row[1]),
-        "temp_c": float(row[2]),
-        "hum_pct": float(row[3]),
-        "lux": float(row[4]),
+        "co2_ppm": co2,
+        "temp_c": temp,
+        "hum_pct": hum,
+        "lux": lux,
         "timestamp": row[0],
     }
 
 
-def save_record(data):
+def save_records(records):
+    """批量写入；同一时间和同一组数值的数据不重复写入。"""
     conn = get_db()
-    exists = conn.execute("""
-        SELECT id FROM sensor_data
-        WHERE timestamp=? AND co2_ppm=? AND temp_c=? AND hum_pct=? AND lux=?
-        LIMIT 1
-    """, (
-        data["timestamp"], data["co2_ppm"], data["temp_c"],
-        data["hum_pct"], data["lux"],
-    )).fetchone()
-    if not exists:
-        conn.execute("""
-            INSERT INTO sensor_data
-                (connected, device_status, last_seen, temp_c, hum_pct, lux, co2_ppm, timestamp)
-            VALUES (?,?,?,?,?,?,?,?)
-        """, (
-            data["connected"], data["device_status"], data["last_seen"],
-            data["temp_c"], data["hum_pct"], data["lux"], data["co2_ppm"],
-            data["timestamp"],
-        ))
+    try:
+        for data in records:
+            exists = conn.execute("""
+                SELECT id FROM sensor_data
+                WHERE timestamp=? AND co2_ppm=? AND temp_c=? AND hum_pct=? AND lux=?
+                LIMIT 1
+            """, (
+                data["timestamp"], data["co2_ppm"], data["temp_c"],
+                data["hum_pct"], data["lux"],
+            )).fetchone()
+            if exists:
+                continue
+            conn.execute("""
+                INSERT INTO sensor_data
+                    (connected, device_status, last_seen, temp_c, hum_pct, lux, co2_ppm, timestamp)
+                VALUES (?,?,?,?,?,?,?,?)
+            """, (
+                data["connected"], data["device_status"], data["last_seen"],
+                data["temp_c"], data["hum_pct"], data["lux"], data["co2_ppm"],
+                data["timestamp"],
+            ))
         conn.commit()
-    conn.close()
+    finally:
+        conn.close()
+
+
+def read_csv_from(position):
+    """从 position 开始读取完整的行并入库，返回下次读取的位置。
+
+    没有换行符的末尾行说明还没写完，留到下次再读；无法解析的行跳过，不影响后面的数据。
+    """
+    batch = []
+    pending = position
+    with open(CSV_SOURCE_FILE, "rb") as f:
+        f.seek(position)
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break
+            pending += len(raw)
+            line = raw.decode("utf-8", errors="ignore")
+            try:
+                data = parse_csv_line(line)
+            except ValueError:
+                print("Skip invalid CSV line: {}".format(line.strip()))
+                continue
+            if data:
+                batch.append(data)
+            if len(batch) >= 500:
+                save_records(batch)
+                batch = []
+    if batch:
+        save_records(batch)
+    return pending
 
 
 def csv_watcher():
@@ -157,13 +216,7 @@ def csv_watcher():
             size = os.path.getsize(CSV_SOURCE_FILE)
             if position > size:
                 position = 0
-            with open(CSV_SOURCE_FILE, "r", encoding="utf-8", errors="ignore") as f:
-                f.seek(position)
-                for line in f:
-                    data = parse_csv_line(line)
-                    if data:
-                        save_record(data)
-                position = f.tell()
+            position = read_csv_from(position)
         except Exception as exc:
             print("CSV watcher error: {}".format(exc))
         time.sleep(CSV_POLL_SECONDS)
@@ -190,10 +243,67 @@ def with_freshness(data):
     return data
 
 
+def hash_password(password, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), bytes.fromhex(salt), 100000
+    ).hex()
+
+
+def check_password(username, password):
+    """校验密码；未修改过密码时使用 DEFAULT_PASSWORD。"""
+    if username != DEFAULT_USERNAME or not isinstance(password, str):
+        return False
+    conn = get_db()
+    row = conn.execute(
+        "SELECT salt, password_hash FROM simple_auth WHERE username=?", (username,)
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return hmac.compare_digest(password.encode("utf-8"), DEFAULT_PASSWORD.encode("utf-8"))
+    return hmac.compare_digest(hash_password(password, row["salt"]), row["password_hash"])
+
+
+def save_password(username, password):
+    salt = os.urandom(16).hex()
+    conn = get_db()
+    conn.execute(
+        "INSERT OR REPLACE INTO simple_auth (username, salt, password_hash) VALUES (?,?,?)",
+        (username, salt, hash_password(password, salt)),
+    )
+    # 改密码后，之前签发的 token 全部失效。
+    conn.execute("DELETE FROM simple_sessions")
+    conn.commit()
+    conn.close()
+
+
+def create_session():
+    token = secrets.token_hex(32)
+    conn = get_db()
+    conn.execute("DELETE FROM simple_sessions WHERE expires_at < ?", (time.time(),))
+    conn.execute(
+        "INSERT INTO simple_sessions (token, expires_at) VALUES (?,?)",
+        (token, time.time() + SESSION_TTL_SECONDS),
+    )
+    conn.commit()
+    conn.close()
+    return token
+
+
+def is_valid_session(token):
+    if not token:
+        return False
+    conn = get_db()
+    row = conn.execute(
+        "SELECT 1 FROM simple_sessions WHERE token=? AND expires_at >= ?", (token, time.time())
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
 def require_auth(handler, query):
     auth = handler.headers.get("Authorization", "")
-    token = query.get("token", [""])[0]
-    if auth == "Bearer {}".format(LOCAL_TOKEN) or token == LOCAL_TOKEN:
+    token = auth[len("Bearer "):] if auth.startswith("Bearer ") else query.get("token", [""])[0]
+    if is_valid_session(token):
         return True
     handler.send_json({"detail": "Invalid credentials"}, status=401)
     return False
@@ -222,9 +332,27 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         raw = self.rfile.read(length).decode("utf-8", errors="ignore")
         try:
-            return json.loads(raw)
+            data = json.loads(raw)
         except ValueError:
             return {}
+        return data if isinstance(data, dict) else {}
+
+    def run(self, handle):
+        """参数缺失或格式不对时返回 400，而不是直接断开连接。"""
+        try:
+            handle()
+        except (KeyError, TypeError, ValueError) as exc:
+            self.log_error("Bad request: %r", exc)
+            self.send_json({"detail": "请求参数缺失或格式不正确"}, status=400)
+
+    def do_GET(self):
+        self.run(self.handle_get)
+
+    def do_POST(self):
+        self.run(self.handle_post)
+
+    def do_PUT(self):
+        self.run(self.handle_put)
 
     def send_json(self, data, status=200):
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -243,17 +371,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def do_POST(self):
+    def handle_post(self):
         path = urlparse(self.path).path
         body = self.read_json()
         if path == "/api/login":
-            if body.get("username") == DEFAULT_USERNAME and body.get("password") == DEFAULT_PASSWORD:
-                self.send_json({"access_token": LOCAL_TOKEN, "token_type": "bearer"})
+            if check_password(body.get("username"), body.get("password")):
+                self.send_json({"access_token": create_session(), "token_type": "bearer"})
             else:
                 self.send_json({"detail": "账号或密码错误"}, status=401)
             return
         if path == "/api/change-password":
-            self.send_json({"message": "标准库后端暂不保存新密码"})
+            if not require_auth(self, parse_qs(urlparse(self.path).query)):
+                return
+            new_password = body.get("new_password")
+            if not isinstance(new_password, str) or not new_password:
+                self.send_json({"detail": "新密码不能为空"}, status=400)
+                return
+            if not check_password(DEFAULT_USERNAME, body.get("old_password")):
+                self.send_json({"detail": "原密码错误"}, status=400)
+                return
+            save_password(DEFAULT_USERNAME, new_password)
+            self.send_json({"message": "密码修改成功"})
             return
         if path == "/api/inject":
             query = parse_qs(urlparse(self.path).query)
@@ -269,12 +407,12 @@ class Handler(BaseHTTPRequestHandler):
                 "co2_ppm": float(body["co2_ppm"]),
                 "timestamp": body.get("timestamp") or now_str(),
             }
-            save_record(data)
+            save_records([data])
             self.send_json({"message": "ok"})
             return
         self.send_json({"detail": "Not found"}, status=404)
 
-    def do_PUT(self):
+    def handle_put(self):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         if parsed.path != "/api/thresholds":
@@ -283,21 +421,21 @@ class Handler(BaseHTTPRequestHandler):
         if not require_auth(self, query):
             return
         body = self.read_json()
+        values = [float(body[key]) for key in THRESHOLD_KEYS]
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError("threshold must be finite")
         conn = get_db()
         conn.execute("""
             UPDATE thresholds SET
                 temp_max=?, temp_min=?, hum_max=?, hum_min=?,
                 lux_max=?, lux_min=?, co2_max=?
             WHERE id=1
-        """, (
-            body["temp_max"], body["temp_min"], body["hum_max"], body["hum_min"],
-            body["lux_max"], body["lux_min"], body["co2_max"],
-        ))
+        """, values)
         conn.commit()
         conn.close()
         self.send_json({"message": "阈值已更新"})
 
-    def do_GET(self):
+    def handle_get(self):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
@@ -378,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
         conn = get_db()
         total = conn.execute("SELECT COUNT(*) FROM sensor_data {}".format(where), params).fetchone()[0]
         rows = conn.execute(
-            "SELECT * FROM sensor_data {} ORDER BY timestamp DESC LIMIT ? OFFSET ?".format(where),
+            "SELECT * FROM sensor_data {} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?".format(where),
             params + [page_size, offset],
         ).fetchall()
         conn.close()
@@ -386,7 +524,8 @@ class Handler(BaseHTTPRequestHandler):
             "total": total,
             "page": page,
             "page_size": page_size,
-            "data": [row_to_dict(r) for r in rows],
+            # 历史记录保留采集当时的状态，不按“距今多久”改判离线。
+            "data": [dict(r, connected=bool(r["connected"])) for r in rows],
         })
 
     def handle_stats(self, query):
@@ -412,13 +551,19 @@ class Handler(BaseHTTPRequestHandler):
         hours = max(1, min(168, int(query.get("hours", ["24"])[0])))
         since = (datetime.now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
         conn = get_db()
+        # 超过 200 点时等间隔抽样，并保留最新一条。
+        total = conn.execute(
+            "SELECT COUNT(*) FROM sensor_data WHERE timestamp >= ?", (since,)
+        ).fetchone()[0]
+        step = max(1, -(-total // 200))
         rows = conn.execute(
             "SELECT timestamp, {} AS value FROM sensor_data WHERE timestamp >= ? "
-            "ORDER BY timestamp ASC LIMIT 200".format(metric),
+            "ORDER BY timestamp ASC".format(metric),
             (since,),
-        ).fetchall()
+        )
+        data = [dict(r) for r in islice(rows, (total - 1) % step, None, step)]
         conn.close()
-        self.send_json([dict(r) for r in rows])
+        self.send_json(data)
 
     def handle_export(self, query):
         where, params = self.build_where(query)

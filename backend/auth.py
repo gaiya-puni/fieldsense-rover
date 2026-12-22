@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 
@@ -11,6 +11,7 @@ from database import get_db
 from models import TokenData
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/login", auto_error=False)
 
 
 def verify_password(plain: str, hashed: str) -> bool:
@@ -67,3 +68,11 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
     if user is None:
         raise credentials_exception
     return dict(user)
+
+
+async def get_download_user(
+    token: Optional[str] = Query(None),
+    header_token: Optional[str] = Depends(oauth2_scheme_optional),
+) -> dict:
+    """文件下载由浏览器直接打开链接，带不了请求头，因此也接受 ?token=。"""
+    return await get_current_user(header_token or token or "")
