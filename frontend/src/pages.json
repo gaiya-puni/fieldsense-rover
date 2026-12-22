@@ -15,7 +15,9 @@
       "path": "pages/index/index",
       "style": {
         "navigationBarTitleText": "首页",
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
       }
     },
     {
@@ -29,7 +31,10 @@
       "path": "pages/records/records",
       "style": {
         "navigationBarTitleText": "记录",
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "onReachBottomDistance": 80,
+        "backgroundTextStyle": "dark"
       }
     },
     {
@@ -42,20 +47,31 @@
     {
       "path": "pages/mine/change-password",
       "style": {
-        "navigationBarTitleText": "修改密码"
+        "navigationBarTitleText": "修改密码",
+        "navigationBarBackgroundColor": "#12291F",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#EFF3EA"
       }
     },
     {
       "path": "pages/mine/threshold",
       "style": {
-        "navigationBarTitleText": "阈值设置"
+        "navigationBarTitleText": "阈值设置",
+        "navigationBarBackgroundColor": "#12291F",
+        "navigationBarTextStyle": "white",
+        "backgroundColor": "#EFF3EA"
       }
     }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "white",
-    "navigationBarBackgroundColor": "#2E7D32",
-    "backgroundColor": "#F0F4F0",
-    "backgroundTextStyle": "light"
+    "navigationBarBackgroundColor": "#12291F",
+    "backgroundColor": "#EFF3EA",
+    "backgroundTextStyle": "light",
+    // #ifdef H5
+    // 768px 起使用宽屏布局，尺寸不再随窗口放大
+    "rpxCalcMaxDeviceWidth": 767,
+    "rpxCalcBaseDeviceWidth": 450
+    // #endif
   }
 }

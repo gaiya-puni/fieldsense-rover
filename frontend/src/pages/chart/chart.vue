@@ -1,72 +1,85 @@
 <template>
-  <view class="page-container">
-    <!-- 顶部 -->
-    <view class="top-nav">
-      <text class="nav-title">数据图表</text>
-      <text class="nav-sub">趋势分析</text>
-    </view>
+  <view class="page-with-tab">
+    <PageHeader title="变化趋势" />
 
-    <!-- 指标切换 -->
-    <view class="metric-tabs">
-      <view
-        v-for="m in metrics" :key="m.key"
-        class="metric-tab"
-        :class="{ active: activeMetric === m.key }"
-        :style="activeMetric === m.key ? { background: m.color, color: '#fff' } : {}"
-        @click="switchMetric(m.key)"
-      >
-        <text>{{ m.icon }} {{ m.label }}</text>
-      </view>
-    </view>
-
-    <!-- 时间范围 -->
-    <view class="time-tabs">
-      <text
-        v-for="h in hours" :key="h.val"
-        class="time-tab"
-        :class="{ active: activeHours === h.val }"
-        @click="switchHours(h.val)"
-      >{{ h.label }}</text>
-    </view>
-
-    <!-- 趋势折线图 -->
-    <view class="chart-card">
-      <view class="chart-header">
-        <text class="chart-title">{{ currentMetric.label }} 趋势</text>
-        <text class="chart-unit">{{ currentMetric.unit }}</text>
-      </view>
-      <view v-if="loading" class="chart-loading"><text>加载中…</text></view>
-      <LineChart
-        v-else
-        :data="chartData"
-        :color="currentMetric.color"
-        :unit="currentMetric.unit"
-        :width="chartWidth"
-        :height="220"
-      />
-    </view>
-
-    <!-- 统计汇总 -->
-    <view class="stats-card">
-      <text class="section-title">统计摘要</text>
-      <view class="stats-grid">
-        <view class="stat-item" v-for="s in statItems" :key="s.key">
-          <text class="stat-val" :style="{ color: currentMetric.color }">{{ s.val }}</text>
-          <text class="stat-label">{{ s.label }}</text>
+    <view class="sheet">
+      <view class="metric-tabs">
+        <view
+          v-for="m in METRICS"
+          :key="m.key"
+          class="metric-tab"
+          :class="{ active: metric.key === m.key }"
+          :style="{ background: metric.key === m.key ? m.tile : '' }"
+          @click="switchMetric(m)"
+        >
+          <AppIcon :name="m.icon" size="40rpx" :color="m.color" />
+          <text>{{ m.label }}</text>
         </view>
       </view>
-    </view>
 
-    <!-- 状态占比 -->
-    <view class="pie-card">
-      <text class="section-title">数值分布</text>
-      <view class="pie-bars">
-        <view v-for="seg in distribution" :key="seg.label" class="pie-row">
-          <text class="pie-label">{{ seg.label }}</text>
-          <view class="pie-bar-bg">
-            <view class="pie-bar-fill" :style="{ width: seg.pct + '%', background: seg.color }" />
+      <view class="board">
+        <view class="panel">
+          <view class="chart-head">
+            <view class="latest">
+              <text class="latest-val num">{{ lastPoint ? formatMetric(metric.key, lastPoint.value) : '--' }}</text>
+              <text class="latest-unit num">{{ metric.unit }}</text>
+            </view>
+            <text class="chart-hint">{{ hint }}</text>
           </view>
-          <text class="pie-pct">{{ seg.pct }}%</text>
+
+          <view class="chart-body">
+            <view v-if="!trend.length && !loading" class="chart-empty">
+              <text>{{ error || '该时间段内暂无数据' }}</text>
+              <view v-if="error" class="retry" @click="loadData">重新加载</view>
+            </view>
+            <LineChart
+              v-else-if="trend.length"
+              :data="trend"
+              :color="metric.dark"
+              :unit="metric.unit"
+              :limits="limits"
+            />
+            <view v-if="loading" class="chart-mask"><text>加载中…</text></view>
+          </view>
+
+          <view class="segmented">
+            <view
+              v-for="h in HOURS"
+              :key="h.val"
+              class="segment"
+              :class="{ active: hours === h.val }"
+              @click="switchHours(h.val)"
+            >{{ h.label }}</view>
+          </view>
+        </view>
+
+        <view class="side">
+          <view v-if="stats" class="stats">
+            <view v-for="s in statItems" :key="s.label" class="stat">
+              <text class="stat-label">{{ s.label }}</text>
+              <text class="stat-val num">{{ s.val }}</text>
+            </view>
+          </view>
+
+          <view v-if="distribution" class="card">
+            <text class="card-title">状态占比</text>
+            <view class="dist-bar">
+              <view
+                v-for="d in distribution.filter(x => x.count)"
+                :key="d.key"
+                class="dist-seg"
+                :style="{ flexGrow: d.count, background: d.color }"
+              />
+            </view>
+            <view class="dist-legend">
+              <view v-for="d in distribution" :key="d.key" class="dist-item">
+                <view class="dist-dot" :style="{ background: d.color }" />
+                <text class="dist-label">{{ d.label }}</text>
+                <text class="dist-pct num">{{ d.pct }}</text>
+              </view>
+            </view>
+            <text class="dist-note">关注：仍在阈值内，但已接近上限或下限</text>
+          </view>
         </view>
       </view>
     </view>
@@ -76,183 +89,199 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from '../../utils/api'
 import { useAppStore } from '../../store/index'
+import { formatMetric } from '../../utils/format'
+import { LEVELS, METRICS, metricLevel, thresholdOf } from '../../utils/metrics'
 import TabBar from '../../components/TabBar.vue'
 import LineChart from '../../components/LineChart.vue'
+import AppIcon from '../../components/AppIcon.vue'
+import PageHeader from '../../components/PageHeader.vue'
+
+const HOURS = [
+  { val: 6,   label: '6 小时' },
+  { val: 24,  label: '24 小时' },
+  { val: 72,  label: '3 天' },
+  { val: 168, label: '7 天' },
+]
 
 const store   = useAppStore()
+const metric  = ref(METRICS[0])
+const hours   = ref(24)
 const loading = ref(false)
-const trendRaw = ref([])
-const statsRaw = ref(null)
-const chartWidth = ref(320)
+const error   = ref('')
+const trend   = ref([])
+const stats   = ref(null)
+let requestId = 0
 
-const metrics = [
-  { key: 'temp_c',  label: '温度', unit: '°C',  icon: '🌡', color: '#FF6B35' },
-  { key: 'hum_pct', label: '湿度', unit: '%',   icon: '💧', color: '#2196F3' },
-  { key: 'lux',     label: '光照', unit: 'lx',  icon: '☀', color: '#FFC107' },
-  { key: 'co2_ppm', label: 'CO₂',  unit: 'ppm', icon: '🍃', color: '#9C27B0' },
-]
-const hours = [
-  { val: 6,   label: '6h'  },
-  { val: 24,  label: '24h' },
-  { val: 72,  label: '3天' },
-  { val: 168, label: '7天' },
-]
+const lastPoint = computed(() => trend.value[trend.value.length - 1])
 
-const activeMetric = ref('temp_c')
-const activeHours  = ref(24)
+const hint = computed(() => {
+  if (lastPoint.value) return '最新采集值'
+  if (loading.value) return '加载中…'
+  return error.value ? '加载失败' : '暂无数据'
+})
 
-const currentMetric = computed(() => metrics.find(m => m.key === activeMetric.value))
-
-const chartData = computed(() =>
-  trendRaw.value.map(d => ({
-    label: d.timestamp?.slice(11, 16) ?? '',   // HH:MM
-    value: +d.value,
-  }))
-)
+const limits = computed(() => {
+  const { min, max } = thresholdOf(metric.value, store.thresholds)
+  return [{ label: '上限', value: max }, { label: '下限', value: min }].filter(l => l.value != null)
+})
 
 const statItems = computed(() => {
-  if (!statsRaw.value) return []
-  const k = activeMetric.value.replace('_ppm','').replace('_pct','').replace('_c','')
-  const base = activeMetric.value.replace(/_c$|_pct$|_ppm$/, '')
-  // statsRaw keys: temp_min, temp_max, temp_avg, hum_min, ...
-  const prefix = activeMetric.value === 'temp_c' ? 'temp'
-               : activeMetric.value === 'hum_pct' ? 'hum'
-               : activeMetric.value === 'lux'     ? 'lux'
-               : 'co2'
-  const s = statsRaw.value
-  const fmt = v => v == null ? '---' : (+v).toFixed(1)
+  const { key, stat } = metric.value
   return [
-    { key: 'max',  label: '最大值', val: fmt(s[`${prefix}_max`]) },
-    { key: 'min',  label: '最小值', val: fmt(s[`${prefix}_min`]) },
-    { key: 'avg',  label: '平均值', val: fmt(s[`${prefix}_avg`]) },
-    { key: 'cnt',  label: '样本数', val: s.count ?? '---' },
+    { label: '最高',   val: formatMetric(key, stats.value[`${stat}_max`]) },
+    { label: '最低',   val: formatMetric(key, stats.value[`${stat}_min`]) },
+    { label: '平均',   val: formatMetric(key, stats.value[`${stat}_avg`]) },
+    { label: '样本数', val: stats.value.count },
   ]
 })
 
 const distribution = computed(() => {
-  if (!trendRaw.value.length) return []
-  const t = store.thresholds
-  const vals = trendRaw.value.map(d => +d.value)
-  const n = vals.length || 1
-  const key = activeMetric.value
-
-  let normal = 0, warn = 0, over = 0
-  vals.forEach(v => {
-    if (!t) { normal++; return }
-    let bad = false
-    if (key === 'temp_c'  && (v > t.temp_max || v < t.temp_min)) bad = true
-    if (key === 'hum_pct' && (v > t.hum_max  || v < t.hum_min))  bad = true
-    if (key === 'lux'     && (v > t.lux_max   || v < t.lux_min))  bad = true
-    if (key === 'co2_ppm' && v > t.co2_max)                       bad = true
-
-    const margin = key === 'temp_c' ? 3 : key === 'hum_pct' ? 10 : key === 'co2_ppm' ? 150 : 1000
-    if (bad) over++
-    else if (
-      (key === 'temp_c'  && (v > t.temp_max - margin || v < t.temp_min + margin)) ||
-      (key === 'hum_pct' && (v > t.hum_max  - margin || v < t.hum_min  + margin)) ||
-      (key === 'co2_ppm' && v > t.co2_max   - margin)
-    ) warn++
-    else normal++
-  })
-  return [
-    { label: '正常', pct: Math.round(normal/n*100), color: '#4CAF50' },
-    { label: '关注', pct: Math.round(warn/n*100),   color: '#FF9800' },
-    { label: '超限', pct: Math.round(over/n*100),   color: '#F44336' },
-  ]
+  const levels = trend.value
+    .map(d => metricLevel(metric.value, d.value, store.thresholds))
+    .filter(Boolean)
+  if (!levels.length) return null
+  const count = k => levels.filter(l => l === k).length
+  const pct = n => {
+    const p = Math.round((n / levels.length) * 100)
+    if (n && !p) return '<1%'
+    if (n < levels.length && p === 100) return '>99%'
+    return `${p}%`
+  }
+  return Object.keys(LEVELS).map(key => ({ key, ...LEVELS[key], count: count(key), pct: pct(count(key)) }))
 })
 
 async function loadData() {
+  const id = ++requestId          // 快速切换时只采用最后一次请求的结果
   loading.value = true
+  error.value = ''
   try {
-    const [trend, stats] = await Promise.all([
-      api.getTrend(activeMetric.value, activeHours.value),
-      api.getStats(),
-    ])
-    trendRaw.value = trend
-    statsRaw.value = stats
+    const rows = await api.getTrend(metric.value.key, hours.value)
+    // 统计范围从趋势的第一条开始，和图表保持一致
+    const summary = rows.length ? await api.getStats(rows[0].timestamp) : null
+    if (id !== requestId) return
+    trend.value = rows
+    stats.value = summary
   } catch (e) {
-    uni.showToast({ title: e.message || '加载失败', icon: 'none' })
+    if (id !== requestId) return
+    clearData()
+    error.value = e.message || '加载失败'
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
-function switchMetric(key) { activeMetric.value = key; loadData() }
-function switchHours(h)    { activeHours.value  = h;   loadData() }
+function clearData() {
+  trend.value = []
+  stats.value = null
+}
 
-onMounted(() => {
-  // 估算画布宽度
-  uni.getSystemInfo({ success: r => { chartWidth.value = r.windowWidth - 32 } })
+function switchMetric(m) {
+  if (m.key === metric.value.key) return
+  metric.value = m
+  clearData()                     // 不把上一个指标的曲线留在新标题下
   loadData()
+}
+
+function switchHours(h) {
+  if (h === hours.value) return
+  hours.value = h
+  loadData()
+}
+
+onMounted(async () => {
+  loadData()
+  if (!store.thresholds) {
+    try { store.setThresholds(await api.getThresholds()) } catch (_) {}
+  }
 })
 </script>
 
-<style scoped>
-.page-container { background: #F0F4F0; min-height: 100vh; padding-bottom: 80px; }
-
-.top-nav {
-  background: linear-gradient(135deg, #1B5E20, #2E7D32);
-  padding: 52px 20px 18px;
-}
-.nav-title { display: block; font-size: 22px; font-weight: 700; color: #fff; }
-.nav-sub   { display: block; font-size: 12px; color: rgba(255,255,255,0.65); margin-top: 3px; }
-
-/* 指标 tabs */
-.metric-tabs {
-  display: flex; gap: 8px; padding: 14px 16px 0; overflow-x: auto;
-}
+<style lang="scss" scoped>
+.metric-tabs { display: flex; gap: 14rpx; padding: 24rpx $page-pad-x 0; }
 .metric-tab {
-  flex-shrink: 0; padding: 7px 14px; border-radius: 20px;
-  background: #fff; font-size: 13px; color: #616161;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.08); font-weight: 500;
-  transition: all 0.2s;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+  padding: 20rpx 0 18rpx;
+  border-radius: 30rpx;
+  background: $card;
+  font-size: 25rpx;
+  color: $text-mid;
 }
-.metric-tab.active { font-weight: 700; }
+.metric-tab.active { color: $text-dark; font-weight: 700; }
 
-/* 时间 tabs */
-.time-tabs {
-  display: flex; gap: 6px; padding: 10px 16px 0;
-}
-.time-tab {
-  flex: 1; text-align: center; padding: 6px 0; border-radius: 8px;
-  font-size: 13px; color: #9E9E9E; background: #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.07);
-}
-.time-tab.active { background: #E8F5E9; color: #2E7D32; font-weight: 700; }
+.panel { padding: 32rpx 28rpx 24rpx; }
+.chart-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16rpx; }
+.latest { display: flex; align-items: baseline; gap: 10rpx; }
+.latest-val  { font-size: 92rpx; font-weight: 600; line-height: 1; letter-spacing: -2rpx; }
+.latest-unit { font-size: 34rpx; font-weight: 500; color: $panel-text; }
+.chart-hint { font-size: 25rpx; color: $panel-text; }
 
-/* 图表卡片 */
-.chart-card {
-  margin: 12px 16px 0; background: #fff; border-radius: 14px;
-  padding: 14px; box-shadow: 0 1px 6px rgba(0,0,0,0.07);
+.chart-body { position: relative; height: 222px; }
+.chart-mask, .chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24rpx;
+  font-size: 27rpx;
+  color: $panel-text;
 }
-.chart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.chart-title  { font-size: 15px; font-weight: 700; color: #1B2E1B; }
-.chart-unit   { font-size: 12px; color: #9E9E9E; }
-.chart-loading{ height: 220px; display: flex; align-items: center; justify-content: center; color: #9E9E9E; }
+.chart-mask { background: rgba(18, 41, 31, 0.72); }
+.retry { padding: 16rpx 36rpx; border-radius: 999rpx; background: $wheat; color: $panel; font-weight: 700; }
 
-/* 统计 */
-.stats-card {
-  margin: 12px 16px 0; background: #fff; border-radius: 14px;
-  padding: 14px; box-shadow: 0 1px 6px rgba(0,0,0,0.07);
-}
-.section-title { display: block; font-size: 15px; font-weight: 700; color: #1B2E1B; margin-bottom: 12px; }
-.stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.stat-item  { text-align: center; }
-.stat-val   { display: block; font-size: 20px; font-weight: 800; }
-.stat-label { display: block; font-size: 11px; color: #9E9E9E; margin-top: 3px; }
+.segmented { display: flex; margin-top: 16rpx; padding: 8rpx; border-radius: 30rpx; background: rgba(255, 255, 255, 0.08); }
+.segment { flex: 1; padding: 14rpx 0; text-align: center; border-radius: 24rpx; font-size: 25rpx; color: $panel-text; }
+.segment.active { background: $wheat; color: $panel; font-weight: 700; }
 
-/* 分布 */
-.pie-card {
-  margin: 12px 16px 0; background: #fff; border-radius: 14px;
-  padding: 14px; box-shadow: 0 1px 6px rgba(0,0,0,0.07);
+.stats { display: flex; gap: 14rpx; padding: 20rpx $page-pad-x 0; }
+.stat { flex: 1; min-width: 0; padding: 20rpx 0 18rpx 22rpx; border-radius: 30rpx; background: $card; }
+.stat-label { display: block; font-size: 23rpx; color: $text-light; }
+.stat-val { display: block; margin-top: 4rpx; font-size: 42rpx; font-weight: 600; line-height: 1.1; color: $text-dark; }
+
+.dist-bar { display: flex; gap: 4rpx; height: 28rpx; margin: 24rpx 0 22rpx; border-radius: 14rpx; overflow: hidden; }
+.dist-seg { flex: 0 1 0; min-width: 6rpx; }
+.dist-legend { display: flex; justify-content: space-between; }
+.dist-item { display: flex; align-items: center; gap: 10rpx; }
+.dist-dot { width: 18rpx; height: 18rpx; border-radius: 50%; }
+.dist-label { font-size: 25rpx; color: $text-mid; }
+.dist-pct { font-size: 34rpx; font-weight: 600; color: $text-dark; }
+.dist-note { display: block; margin-top: 16rpx; font-size: 23rpx; color: $text-light; }
+
+@include wide {
+  .metric-tabs { gap: 14px; padding-top: 20px; }
+  .metric-tab { flex-direction: row; justify-content: center; gap: 10px; height: 60px; padding: 0; border-radius: 20px; font-size: 18px; }
+  .metric-tab:not(.active):hover { background: #F8FBF6; }
+  .panel { margin-top: 18px; padding: 24px 28px; }
+  .latest-val  { font-size: 68px; }
+  .latest-unit { font-size: 24px; }
+  .chart-hint  { font-size: 16px; }
+  .chart-body { height: clamp(260px, calc(100vh - 506px), 620px); }
+  .segmented { max-width: 460px; margin: 16px auto 0; border-radius: 18px; }
+  .segment { padding: 9px 0; border-radius: 14px; font-size: 16px; }
+  .stats { gap: 14px; padding-top: 18px; }
+  .stat { padding: 16px 18px; border-radius: 22px; }
+  .stat-label { font-size: 15px; }
+  .stat-val { font-size: 32px; }
+  .card { margin-top: 18px; }
+  .dist-item { gap: 6px; }
+  .dist-dot { width: 10px; height: 10px; }
+  .dist-label { font-size: 15px; }
+  .dist-pct { font-size: 20px; }
 }
-.pie-bars { display: flex; flex-direction: column; gap: 10px; }
-.pie-row  { display: flex; align-items: center; gap: 10px; }
-.pie-label { font-size: 13px; color: #616161; width: 28px; text-align: right; }
-.pie-bar-bg { flex: 1; height: 10px; background: #F5F5F5; border-radius: 5px; overflow: hidden; }
-.pie-bar-fill { height: 100%; border-radius: 5px; transition: width 0.6s ease; }
-.pie-pct { font-size: 12px; color: #9E9E9E; width: 36px; }
+@include xwide {
+  .board { display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+  .board .panel { margin-right: 0; }
+  .side { display: flex; flex-direction: column; }
+  .stats { flex: 1; display: grid; grid-template-columns: 1fr 1fr; }
+  .stat { display: flex; flex-direction: column; justify-content: center; }
+  .stat-val { font-size: 42px; }
+}
 </style>

@@ -1,129 +1,96 @@
 <template>
-  <view class="page-container sub-page">
-    <view class="content">
-      <view class="info-tip">
-        <text class="tip-icon">ℹ</text>
-        <text class="tip-text">超出阈值时首页将显示异常提醒</text>
-      </view>
-
-      <!-- 温度 -->
-      <view class="thr-card">
-        <view class="thr-header">
-          <text class="thr-icon">🌡</text>
-          <text class="thr-name" style="color:#FF6B35">温度阈值</text>
-          <text class="thr-unit">单位：°C</text>
-        </view>
-        <view class="input-row">
-          <view class="thr-input-group">
-            <text class="thr-input-label">下限</text>
-            <input class="thr-input" v-model.number="form.temp_min" type="digit" placeholder="5" />
-          </view>
-          <text class="thr-tilde">~</text>
-          <view class="thr-input-group">
-            <text class="thr-input-label">上限</text>
-            <input class="thr-input" v-model.number="form.temp_max" type="digit" placeholder="35" />
-          </view>
-        </view>
-      </view>
-
-      <!-- 湿度 -->
-      <view class="thr-card">
-        <view class="thr-header">
-          <text class="thr-icon">💧</text>
-          <text class="thr-name" style="color:#2196F3">湿度阈值</text>
-          <text class="thr-unit">单位：%</text>
-        </view>
-        <view class="input-row">
-          <view class="thr-input-group">
-            <text class="thr-input-label">下限</text>
-            <input class="thr-input" v-model.number="form.hum_min" type="digit" placeholder="20" />
-          </view>
-          <text class="thr-tilde">~</text>
-          <view class="thr-input-group">
-            <text class="thr-input-label">上限</text>
-            <input class="thr-input" v-model.number="form.hum_max" type="digit" placeholder="85" />
-          </view>
-        </view>
-      </view>
-
-      <!-- 光照 -->
-      <view class="thr-card">
-        <view class="thr-header">
-          <text class="thr-icon">☀</text>
-          <text class="thr-name" style="color:#FFC107">光照阈值</text>
-          <text class="thr-unit">单位：lx</text>
-        </view>
-        <view class="input-row">
-          <view class="thr-input-group">
-            <text class="thr-input-label">下限</text>
-            <input class="thr-input" v-model.number="form.lux_min" type="digit" placeholder="50" />
-          </view>
-          <text class="thr-tilde">~</text>
-          <view class="thr-input-group">
-            <text class="thr-input-label">上限</text>
-            <input class="thr-input" v-model.number="form.lux_max" type="digit" placeholder="80000" />
-          </view>
-        </view>
-      </view>
-
-      <!-- CO2 -->
-      <view class="thr-card">
-        <view class="thr-header">
-          <text class="thr-icon">🍃</text>
-          <text class="thr-name" style="color:#9C27B0">CO₂ 阈值</text>
-          <text class="thr-unit">单位：ppm</text>
-        </view>
-        <view class="input-row single">
-          <view class="thr-input-group" style="flex:1">
-            <text class="thr-input-label">上限（超出即报警）</text>
-            <input class="thr-input" v-model.number="form.co2_max" type="digit" placeholder="1000" />
-          </view>
-        </view>
-      </view>
-
-      <view v-if="errMsg" class="err-tip"><text>{{ errMsg }}</text></view>
-
-      <button class="save-btn" :loading="saving" @click="save">保存设置</button>
+  <view class="page">
+    <view class="tip">
+      <AppIcon name="alert" size="32rpx" color="#1F6B4A" />
+      <text>超出范围时，首页会显示超限提醒</text>
     </view>
+
+    <view v-for="m in METRICS" :key="m.key" class="card" :style="{ background: m.tile }">
+      <view class="head">
+        <AppIcon :name="m.icon" size="42rpx" :color="m.color" />
+        <text class="name">{{ m.label }}</text>
+        <text v-if="store.latest" class="live num">当前 {{ formatMetric(m.key, store.latest[m.key]) }} {{ m.unit }}</text>
+      </view>
+
+      <view class="inputs">
+        <view v-for="f in fieldsOf(m)" :key="f.key" class="input-group">
+          <text class="input-label">{{ f.label }}（{{ m.unit }}）</text>
+          <view class="stepper">
+            <view class="step-btn" @click="nudge(f.key, -STEP[m.key])">−</view>
+            <input class="step-input num" v-model="form[f.key]" type="digit" />
+            <view class="step-btn" @click="nudge(f.key, STEP[m.key])">+</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="save-wrap">
+      <view v-if="errMsg" class="error-tip"><text>{{ errMsg }}</text></view>
+      <button class="btn-primary" :loading="saving" :disabled="saving || !ready" @click="save">保存设置</button>
+    </view>
+
+    <TabBar current="mine" sub />
   </view>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { api } from '../../utils/api'
 import { useAppStore } from '../../store/index'
+import { formatMetric } from '../../utils/format'
+import { METRICS } from '../../utils/metrics'
+import AppIcon from '../../components/AppIcon.vue'
+import TabBar from '../../components/TabBar.vue'
+
+const STEP = { temp_c: 1, hum_pct: 1, lux: 100, co2_ppm: 50 }
 
 const store  = useAppStore()
 const saving = ref(false)
+const ready  = ref(false)      // 读到服务器上的阈值后才允许保存，避免用空表单覆盖
 const errMsg = ref('')
+const form   = ref({})
 
-const form = ref({
-  temp_max: 35, temp_min: 5,
-  hum_max: 85,  hum_min: 20,
-  lux_max: 80000, lux_min: 50,
-  co2_max: 1000,
-})
+function fieldsOf(m) {
+  const upper = { key: m.maxKey, label: '上限' }
+  return m.minKey ? [{ key: m.minKey, label: '下限' }, upper] : [upper]
+}
 
-onMounted(async () => {
-  try {
-    const t = store.thresholds || await api.getThresholds()
-    Object.assign(form.value, t)
-    store.setThresholds(t)
-  } catch (_) {}
-})
+function nudge(key, delta) {
+  form.value[key] = Math.round((Number(form.value[key] || 0) + delta) * 10) / 10
+}
+
+/** 校验表单，返回数值形式的阈值；不合法时设置 errMsg 并返回 null。 */
+function readForm() {
+  const result = {}
+  for (const m of METRICS) {
+    for (const f of fieldsOf(m)) {
+      const raw = form.value[f.key]
+      if (raw == null || String(raw).trim() === '' || !Number.isFinite(Number(raw))) {
+        errMsg.value = `请填写有效的${m.label}${f.label}`
+        return null
+      }
+      result[f.key] = Number(raw)
+    }
+    if (m.minKey && result[m.minKey] >= result[m.maxKey]) {
+      errMsg.value = `${m.label}下限须小于上限`
+      return null
+    }
+  }
+  if (result.co2_max <= 0) {
+    errMsg.value = 'CO₂上限须大于 0'
+    return null
+  }
+  return result
+}
 
 async function save() {
   errMsg.value = ''
-  const f = form.value
-  if (f.temp_min >= f.temp_max) { errMsg.value = '温度下限须小于上限'; return }
-  if (f.hum_min  >= f.hum_max)  { errMsg.value = '湿度下限须小于上限'; return }
-  if (f.lux_min  >= f.lux_max)  { errMsg.value = '光照下限须小于上限'; return }
-  if (f.co2_max  <= 0)          { errMsg.value = 'CO₂ 上限须大于 0';   return }
-
+  const values = readForm()
+  if (!values) return
   saving.value = true
   try {
-    await api.updateThresholds(f)
-    store.setThresholds({ ...f })
+    await api.updateThresholds(values)
+    store.setThresholds(values)
     uni.showToast({ title: '设置已保存', icon: 'success' })
   } catch (e) {
     errMsg.value = e.message || '保存失败'
@@ -131,54 +98,99 @@ async function save() {
     saving.value = false
   }
 }
+
+onMounted(async () => {
+  try {
+    if (!store.thresholds) store.setThresholds(await api.getThresholds())
+    form.value = { ...store.thresholds }
+    ready.value = true
+  } catch (e) {
+    errMsg.value = `阈值读取失败：${e.message}`
+  }
+  if (!store.latest) {
+    try { store.setLatest(await api.getLatest()) } catch (_) {}
+  }
+})
 </script>
 
-<style scoped>
-.page-container { background: #F0F4F0; min-height: 100vh; }
-.content { padding: 16px; }
-
-.info-tip {
-  display: flex; align-items: center; gap: 8px;
-  background: #E8F5E9; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;
-}
-.tip-icon { font-size: 16px; }
-.tip-text { font-size: 13px; color: #2E7D32; }
-
-.thr-card {
-  background: #fff; border-radius: 14px; padding: 14px 16px;
-  box-shadow: 0 1px 6px rgba(0,0,0,0.07); margin-bottom: 12px;
-}
-.thr-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.thr-icon { font-size: 20px; }
-.thr-name { font-size: 15px; font-weight: 700; flex: 1; }
-.thr-unit { font-size: 12px; color: #9E9E9E; }
-
-.input-row {
-  display: flex; align-items: flex-end; gap: 12px;
-}
-.input-row.single { display: block; }
-.thr-tilde { font-size: 18px; color: #9E9E9E; padding-bottom: 10px; }
-.thr-input-group { flex: 1; }
-.thr-input-label {
-  display: block; font-size: 12px; color: #9E9E9E; margin-bottom: 5px;
-}
-.thr-input {
-  width: 100%; height: 44px; background: #F5F9F5;
-  border-radius: 9px; padding: 0 12px;
-  font-size: 16px; font-weight: 700; color: #1B2E1B;
-  border: 1.5px solid #E0EBE0; text-align: center;
+<style lang="scss" scoped>
+.page { min-height: calc(100vh - var(--window-top)); padding-top: 24rpx; background: $bg; }
+.tip {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin: 0 $page-pad-x;
+  padding: 20rpx 24rpx;
+  border-radius: $radius-sm;
+  background: $primary-soft;
+  font-size: 25rpx;
+  color: $primary;
 }
 
-.err-tip {
-  background: #FFEBEE; border-radius: 8px; padding: 9px 12px;
-  font-size: 13px; color: #C62828; margin-bottom: 12px;
+.head { display: flex; align-items: center; gap: 18rpx; }
+.name { flex: 1; font-size: 30rpx; font-weight: 700; color: $text-dark; }
+.live { font-size: 27rpx; color: $text-mid; }
+
+.inputs { display: flex; gap: 20rpx; margin-top: 22rpx; }
+.input-group { flex: 1; min-width: 0; }
+.input-label { display: block; margin-bottom: 10rpx; font-size: 23rpx; color: $text-mid; }
+.stepper {
+  display: flex;
+  align-items: center;
+  height: 84rpx;
+  padding: 0 8rpx;
+  border-radius: $radius-sm;
+  background: rgba(255, 255, 255, 0.62);
+}
+.step-btn {
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: $card;
+  box-shadow: 0 2rpx 6rpx rgba(23, 41, 31, 0.08);
+  font-size: 34rpx;
+  color: $primary;
+}
+.step-btn:active { background: $primary-soft; }
+.step-input {
+  flex: 1;
+  min-width: 0;
+  height: 80rpx;
+  font-size: 40rpx;
+  font-weight: 600;
+  text-align: center;
+  color: $text-dark;
 }
 
-.save-btn {
-  width: 100%; height: 52px;
-  background: linear-gradient(135deg, #2E7D32, #4CAF50);
-  color: #fff; font-size: 16px; font-weight: 700;
-  border-radius: 14px; border: none;
-  box-shadow: 0 4px 14px rgba(46,125,50,0.35);
+.save-wrap {
+  position: sticky;
+  bottom: 0;
+  margin-top: 12rpx;
+  padding: 28rpx $page-pad-x calc(28rpx + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(239, 243, 234, 0) 0%, $bg 24%);
+}
+.error-tip { margin-bottom: 16rpx; }
+
+@include wide {
+  .page {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    align-content: start;
+    padding: 28px calc(#{$page-pad-x} + #{$wide-pad}) 40px calc(#{$sidebar} + #{$page-pad-x} + #{$wide-pad});
+  }
+  .tip, .save-wrap { grid-column: 1 / -1; margin: 0; }
+  .tip { font-size: 16px; padding: 14px 18px; }
+  .card { margin: 0; padding: 24px 26px; }
+  .name { font-size: 20px; }
+  .live { font-size: 17px; }
+  .input-label { font-size: 15px; }
+  .step-btn:hover { background: $primary-soft; }
+  .save-wrap { position: static; padding: 6px 0 0; background: none; }
+  .btn-primary { width: 260px; }
 }
 </style>

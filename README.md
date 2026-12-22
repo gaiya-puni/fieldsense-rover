@@ -47,17 +47,29 @@ wheeltec/app/
 
 ### 一、后端（Jetson）
 
+当前小车已验证的真实数据链路是：
+
+```text
+ESP32 -> Jetson /dev/env_esp32 -> ROS env_sensor_bridge
+      -> /env_sensor/raw
+      -> /home/wheeltec/env_data_jetson.csv
+      -> 本 APP 后端读取 CSV 并提供 API
+      -> APP 访问 http://192.168.0.100:8000
+```
+
+这样可以避免 APP 后端和 ROS 节点同时读取 `/dev/env_esp32` 串口。
+
 **1. 安装依赖**
 ```bash
 cd backend
 pip install -r requirements.txt
 ```
 
-**2. 修改配置**（按实际情况）
+**2. 修改配置**（当前小车默认不需要改）
 ```python
 # config.py
-SERIAL_PORT = "/dev/ttyUSB0"   # ESP32 串口设备名
-SERIAL_BAUD = 115200
+DATA_SOURCE = "csv"
+CSV_SOURCE_FILE = "/home/wheeltec/env_data_jetson.csv"
 ```
 
 **3. 启动服务**
@@ -68,9 +80,37 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 后端启动后会自动：
 - 初始化 SQLite 数据库（`sensor_data.db`）
 - 创建默认账号 `admin` / `admin123`
-- 启动串口读取线程，持续接收 ESP32 数据
+- 启动数据采集线程，持续读取 `/home/wheeltec/env_data_jetson.csv`
 
-**4. 调试注入数据（无硬件时）**
+**4. 开机自启动部署**
+
+将项目放到 Jetson 后，在项目根目录执行：
+
+```bash
+sudo bash backend/deploy/install_jetson_services.sh
+```
+
+脚本会创建并启动两个服务：
+
+```text
+env-sensor-bridge.service   开机启动 ROS 环境传感器节点
+fieldsense-api.service      开机启动 APP 后端 API
+```
+
+检查状态：
+
+```bash
+systemctl status env-sensor-bridge.service
+systemctl status fieldsense-api.service
+```
+
+电脑或手机与小车同网段时，APP 使用：
+
+```text
+http://192.168.0.100:8000
+```
+
+**5. 调试注入数据（无硬件时）**
 
 调用 `POST /api/inject` 手动写入测试数据：
 ```bash
@@ -139,9 +179,41 @@ export const BASE_URL = 'http://192.168.0.100:8000'  // 改为实际 IP
 
 ---
 
-## ESP32 数据格式
+## 当前小车 CSV 数据格式
 
-ESP32 每次采集后通过串口输出一行 JSON（换行结尾）：
+`env_sensor_bridge` 会持续写入：
+
+```text
+/home/wheeltec/env_data_jetson.csv
+```
+
+每行格式：
+
+```text
+timestamp,co2_ppm,temp_c,hum_pct,lux
+```
+
+示例：
+
+```text
+2026-08-14 14:38:28,1696,25.8,63.6,27.2
+```
+
+## ESP32 串口数据格式
+
+当前 ESP32/ROS 原始协议是：
+
+```text
+$ENV,co2_ppm,temp_c,hum_pct,lux#
+```
+
+示例：
+
+```text
+$ENV,1696,25.8,63.6,27.2#
+```
+
+后端仍兼容旧版 JSON 输入：
 
 ```json
 {"connected":true,"device_status":"online","last_seen":"2026-08-13 15:30:00","temp_c":29.5,"hum_pct":68.1,"lux":224,"co2_ppm":661,"timestamp":"2026-08-13 15:30:00"}
